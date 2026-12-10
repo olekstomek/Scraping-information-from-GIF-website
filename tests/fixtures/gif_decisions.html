@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Rejestr Decyzji GIF - strona testowa</title>
+</head>
+<body>
+  <!--
+    Local stand-in for https://rdg.rejestrymedyczne.csioz.gov.pl/ used by the tests.
+    The application reads column 3 ("Data decyzji") of the first table.
+    {{TODAY}} and {{YESTERDAY}} are replaced by tests/fake_gif_server.py with real dates.
+  -->
+  <h1>Rejestr Decyzji Głównego Inspektora Farmaceutycznego</h1>
+  <table class="decisions">
+    <thead>
+      <tr>
+        <th>Numer decyzji</th>
+        <th>Nazwa produktu</th>
+        <th>Data decyzji</th>
+        <th>Rodzaj decyzji</th>
+        <th>Szczegóły</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>GIF-IW.4010.101.2026</td>
+        <td>Paracetamolum Testowe 500 mg, tabletki</td>
+        <td>{{TODAY}}</td>
+        <td>Wstrzymanie w obrocie</td>
+        <td><a href="/decyzja/101">Pokaż</a></td>
+      </tr>
+      <tr>
+        <td>GIF-IW.4010.100.2026</td>
+        <td>Ibuprofenum Testowe 200 mg, kapsułki</td>
+        <td>{{TODAY}}</td>
+        <td>Wycofanie z obrotu</td>
+        <td><a href="/decyzja/100">Pokaż</a></td>
+      </tr>
+      <tr>
+        <td>GIF-IW.4010.99.2026</td>
+        <td>Acidum acetylsalicylicum Testowe 75 mg</td>
+        <td>{{YESTERDAY}}</td>
+        <td>Uchylenie decyzji</td>
+        <td><a href="/decyzja/99">Pokaż</a></td>
+      </tr>
+      <tr>
+        <td>GIF-IW.4010.98.2026</td>
+        <td>Metamizolum natricum Testowe 500 mg</td>
+        <td>2026-11-30</td>
+        <td>Wstrzymanie w obrocie</td>
+        <td><a href="/decyzja/98">Pokaż</a></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

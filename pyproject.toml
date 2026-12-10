@@ -1,0 +1,35 @@
+[project]
+name = "check-gif"
+version = "2.0.0"
+description = "Checks the GIF (Main Pharmaceutical Inspectorate) website and informs about new messages."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.15"
+dependencies = [
+    "lxml==6.2.1",
+    "requests==2.34.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.7",
+]
+
+[project.scripts]
+check-gif = "check_gif.app:main"
+
+[tool.setuptools]
+packages = ["check_gif"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
