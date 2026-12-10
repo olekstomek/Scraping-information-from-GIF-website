@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "check-gif"
 version = "2.0.0"
@@ -21,6 +25,9 @@ check-gif = "check_gif.app:main"
 
 [tool.setuptools]
 packages = ["check_gif"]
+
+[tool.setuptools.package-data]
+check_gif = ["resources/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

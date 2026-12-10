@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 import requests
-from lxml import html
+from lxml import etree, html
 
 DEFAULT_URL = "https://rdg.rejestrymedyczne.csioz.gov.pl/"
 # Lets you point the app at a test page, e.g. tests/fake_gif_server.py.
@@ -76,7 +76,11 @@ def extract_publication_dates(content: bytes | str, column: int = DATE_COLUMN) -
     """
     if not content:
         raise ScrapeError("The page is empty")
-    tree = html.fromstring(content)
+    try:
+        tree = html.fromstring(content)
+    except (etree.ParserError, ValueError) as exc:
+        # e.g. a whitespace-only maintenance page; lxml errors must not leak to the GUI.
+        raise ScrapeError(f"The page cannot be parsed: {exc}") from exc
     tables = tree.xpath("//table")
     if not tables:
         raise ScrapeError("No table found on the page")

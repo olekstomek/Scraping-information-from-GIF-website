@@ -76,6 +76,7 @@ def _parse_flag(value: str) -> bool:
 
 
 def save_settings(path: Path, settings: Settings) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(settings.to_text(), encoding="utf-8")
 
 

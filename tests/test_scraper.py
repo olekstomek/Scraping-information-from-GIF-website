@@ -59,6 +59,15 @@ class TestExtractPublicationDates:
         with pytest.raises(ScrapeError, match="empty"):
             scraper.extract_publication_dates(b"")
 
+    @pytest.mark.parametrize(
+        "content",
+        [b"   \n", b"<!-- maintenance -->", '<?xml version="1.0" encoding="utf-8"?><html></html>'],
+    )
+    def test_unparsable_page_raises_scrape_error(self, content: bytes | str) -> None:
+        # lxml raises ParserError / ValueError here; the GUI only handles ScrapeError.
+        with pytest.raises(ScrapeError, match="cannot be parsed"):
+            scraper.extract_publication_dates(content)
+
 
 def test_summarize_counts_messages_from_today() -> None:
     result = scraper.summarize([TODAY, TODAY, date(2026, 12, 9)], TODAY)

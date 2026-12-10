@@ -5,6 +5,7 @@ Without a display they are skipped.
 """
 
 import contextlib
+import gc
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -62,6 +63,9 @@ def root() -> Iterator[tk.Tk]:
     yield window
     with contextlib.suppress(tk.TclError):  # already closed by the test
         window.destroy()
+    # Collect Tk objects (e.g. PhotoImage) of this window here, in the main thread. Otherwise
+    # the GC may free them later in the worker thread: "RuntimeError: main thread is not in main loop".
+    gc.collect()
 
 
 @pytest.fixture
@@ -227,3 +231,19 @@ def test_quit_without_confirmation(make_app, dialogs, root) -> None:
     assert "askokcancel" not in dialogs.kinds()
     with pytest.raises(tk.TclError):
         root.winfo_exists()
+
+
+def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeypatch) -> None:
+    app = make_app()
+    wait_for_check(app)
+    assert app.status_label.cget("text") != "Check failed"
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(app_module.scraper, "check_for_new_messages", broken)
+    app.manual_check()
+    pump_until(app.root, lambda: app._pending is None)
+
+    assert app.status_label.cget("text") == "Check failed"
+    assert dialogs.kinds()[-1] == "showerror"

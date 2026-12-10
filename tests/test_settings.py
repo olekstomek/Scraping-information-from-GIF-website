@@ -80,7 +80,17 @@ def test_corrupted_file_is_replaced_with_defaults(tmp_path: Path, content: str) 
     assert path.read_text() == Settings().to_text()
 
 
+def test_missing_directory_is_created(tmp_path: Path) -> None:
+    path = tmp_path / "config" / "check_gif" / "settings"
+
+    save_settings(path, Settings())
+
+    assert load_settings(path) == Settings()
+
+
 def test_unwritable_location_still_returns_defaults(tmp_path: Path) -> None:
-    path = tmp_path / "missing-dir" / "settings"
+    not_a_directory = tmp_path / "file"
+    not_a_directory.write_text("")
+    path = not_a_directory / "settings"
 
     assert load_settings(path) == Settings()
