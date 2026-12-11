@@ -113,3 +113,11 @@ class TestNotificationText:
         assert text.count("• ") == MAX_LISTED
         assert "… and 5 more." in text
         assert "T15" in text and "T5" not in text
+
+
+def test_dialog_counts_days_from_the_check_not_from_the_clock() -> None:
+    """A check at 23:59 whose dialog opens after midnight still says "today"."""
+    entry = NewEntry(Entry(TODAY, "A"), 1, 1)
+    result = CheckResult((entry,), LastSeen(TODAY, 1), checked_at=datetime(2026, 12, 10, 23, 59), today=TODAY)
+
+    assert "(1/1 today, found at 23:59)" in notification_text(result)

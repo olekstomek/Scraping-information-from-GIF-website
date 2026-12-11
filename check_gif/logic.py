@@ -68,9 +68,12 @@ def day_counter(new_entry: NewEntry, today: date, found_at: datetime | None = No
     return f"({new_entry.number}/{new_entry.of_day} {when}{found})"
 
 
-def notification_text(result: CheckResult, today: date) -> str:
+def notification_text(result: CheckResult, today: date | None = None) -> str:
     """Text of the "open the GIF page?" dialog: the title of every new announcement, newest
-    first, with its counter for that day and the time of the check that found it underneath."""
+    first, with its counter for that day and the time of the check that found it underneath.
+
+    ``today`` defaults to the day the check judged by (``result.today``)."""
+    today = today or result.today or date.today()
     lines = ["New information on the website of Główny Inspektorat Farmaceutyczny (GIF):", ""]
     for new_entry in result.new_entries[:MAX_LISTED]:
         title = new_entry.entry.title or "(no title)"
