@@ -62,25 +62,37 @@ def opened_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return urls
 
 
-@pytest.fixture
-def root() -> Iterator[tk.Tk]:
-    # Tk objects (PhotoImage, Variable) call into Tcl from __del__. If the cyclic GC happens to run
-    # in a worker thread (the check thread or the fake server), that call comes from the wrong thread
-    # while the main thread is inside Tcl, e.g. creating the next window's image: on Windows this
-    # failed at random with an empty TclError. So during GUI tests the GC only runs here, in the main thread.
-    gc.collect()
-    gc.disable()
+@pytest.fixture(scope="session")
+def tk_interpreter() -> Iterator[tk.Tk]:
+    """One hidden Tk root (one Tcl interpreter) for the whole test session.
+
+    Creating and destroying a Tk root for every test made Tk on Windows fail at random
+    with an empty TclError while creating the button image of the *next* root. The real
+    application has exactly one root for its whole life, so the tests now do the same.
+    """
     try:
-        try:
-            window = tk.Tk()
-        except tk.TclError as exc:
-            pytest.skip(f"no display available: {exc}")
-        yield window
-        with contextlib.suppress(tk.TclError):  # already closed by the test
-            window.destroy()
-        gc.collect()
-    finally:
-        gc.enable()
+        interpreter = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"no display available: {exc}")
+    interpreter.withdraw()
+    yield interpreter
+    interpreter.destroy()
+
+
+@pytest.fixture
+def root(tk_interpreter: tk.Tk) -> Iterator[tk.Toplevel]:
+    """A fresh main window for each test: it has everything CheckGifApp uses from tk.Tk."""
+    window = tk.Toplevel(tk_interpreter)
+    yield window
+    # The interpreter outlives the window: cancel the app's timers (countdown, polling), otherwise
+    # they would fire during the next test and call commands of this destroyed window.
+    for after_id in tk_interpreter.tk.splitlist(tk_interpreter.tk.call("after", "info")):
+        tk_interpreter.after_cancel(after_id)
+    with contextlib.suppress(tk.TclError):  # already closed by the test
+        window.destroy()
+    # Collect this window's Tk objects (e.g. PhotoImage) here, in the main thread, and not later
+    # in a worker thread: "RuntimeError: main thread is not in main loop".
+    gc.collect()
 
 
 @pytest.fixture
@@ -94,14 +106,17 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
     monkeypatch.setattr(app_module, "date", FixedDate)
 
     def factory(
-        page: str = "gif_decisions.html", settings: Settings | None = None, last_seen: LastSeen | None = None
+        page: str = "gif_decisions.html",
+        settings: Settings | None = None,
+        last_seen: LastSeen | None = None,
+        system_autostart: object = None,
     ) -> CheckGifApp:
         settings_file = tmp_path / "settings.json"
         if settings is not None:
             save_settings(settings_file, settings)
         if last_seen is not None:
             save_last_seen(tmp_path / "last_seen.json", last_seen)
-        return CheckGifApp(root, settings_file, url=fake_gif.url(page))
+        return CheckGifApp(root, settings_file, url=fake_gif.url(page), system_autostart=system_autostart)
 
     return factory
 
@@ -284,6 +299,90 @@ def test_settings_window_and_file_agree_on_what_a_number_is(make_app, dialogs, t
     assert app.settings.interval_seconds == (300 if warned else 900)
 
 
+class FakeAutostart:
+    def __init__(self, enabled: bool = False, fail: bool = False) -> None:
+        self.enabled = enabled
+        self.fail = fail
+        self.changes: list[bool] = []
+
+    def is_enabled(self) -> bool:
+        return self.enabled
+
+    def enable(self) -> None:
+        self._set(True)
+
+    def disable(self) -> None:
+        self._set(False)
+
+    def _set(self, value: bool) -> None:
+        if self.fail:
+            raise OSError("access denied")
+        self.enabled = value
+        self.changes.append(value)
+
+
+class TestAutostartOption:
+    def test_checkbox_shows_the_state_of_the_system(self, make_app) -> None:
+        app = make_app(system_autostart=FakeAutostart(enabled=True))
+        wait_for_check(app)
+
+        app.open_settings()
+
+        assert app.settings_window.start_with_system.get() == 1
+
+    def test_turning_it_on_and_off(self, make_app) -> None:
+        system = FakeAutostart()
+        app = make_app(system_autostart=system)
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.start_with_system.set(1)
+        app.settings_window.save()
+        app.open_settings()
+        app.settings_window.start_with_system.set(0)
+        app.settings_window.save()
+
+        assert system.changes == [True, False]
+
+    def test_unchanged_checkbox_does_not_touch_the_system(self, make_app) -> None:
+        system = FakeAutostart(enabled=True)
+        app = make_app(system_autostart=system)
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.save()
+
+        assert system.changes == []
+
+    def test_failure_is_reported_and_window_stays_open(self, make_app, dialogs) -> None:
+        app = make_app(system_autostart=FakeAutostart(fail=True))
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.start_with_system.set(1)
+        app.settings_window.save()
+
+        assert dialogs.kinds()[-1] == "showerror"
+        assert app.settings_window.window.winfo_exists()
+
+    def test_defaults_turn_it_off(self, make_app) -> None:
+        app = make_app(system_autostart=FakeAutostart(enabled=True))
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.set_defaults()
+
+        assert app.settings_window.start_with_system.get() == 0
+
+    def test_unsupported_system_disables_the_checkbox(self, make_app) -> None:
+        app = make_app(system_autostart=None)
+        wait_for_check(app)
+
+        app.open_settings()
+
+        assert app.settings_window.start_with_system_box.cget("state") == tk.DISABLED
+
+
 def test_only_one_settings_window(make_app) -> None:
     app = make_app()
     app.open_settings()
@@ -300,8 +399,7 @@ def test_quit_without_confirmation(make_app, dialogs, root) -> None:
     app.confirm_quit()
 
     assert "askokcancel" not in dialogs.kinds()
-    with pytest.raises(tk.TclError):
-        root.winfo_exists()
+    assert not root.winfo_exists()
 
 
 def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeypatch) -> None:

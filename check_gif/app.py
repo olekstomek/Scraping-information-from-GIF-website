@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from tkinter import messagebox
 
-from check_gif import paths, scraper
+from check_gif import autostart, paths, scraper
 from check_gif.logic import Countdown, notification_text, should_notify, status_text
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
@@ -84,8 +84,11 @@ class CheckGifApp:
         url: str = scraper.URL,
         state_file: Path | None = None,
         legacy_settings_files: tuple[Path, ...] = (),
+        system_autostart: autostart.Autostart | None = None,
     ) -> None:
         self.root = root
+        # None where the system has no supported autostart (the option is then disabled).
+        self.autostart = system_autostart
         self.settings_file = settings_file
         self.state_file = state_file or settings_file.with_name(paths.STATE_FILE)
         self.url = url
@@ -256,13 +259,16 @@ class SettingsWindow:
         self.window = tk.Toplevel(app.root)
         self.window.title("Settings")
         self.window.resizable(False, False)
-        center_window(self.window, 520, 240)
+        center_window(self.window, 520, 270)
         set_window_icon(self.window, "settings.ico")
 
         self.automatic_checking = tk.IntVar(value=int(current.automatic_checking))
         self.interval = tk.StringVar(value=str(current.interval_seconds))
         self.reset_after_manual = tk.IntVar(value=int(current.reset_timer_after_manual_check))
         self.confirm_exit = tk.IntVar(value=int(current.confirm_exit))
+        # Read from the system, not from settings.json: the entry may have been removed by hand.
+        self.autostart_was_enabled = self._autostart_enabled()
+        self.start_with_system = tk.IntVar(value=int(self.autostart_was_enabled))
 
         w = self.window
         tk.Label(w, text="Automatic checking:").grid(column=0, row=0, rowspan=2, sticky=tk.W)
@@ -292,14 +298,23 @@ class SettingsWindow:
         tk.Radiobutton(w, text="Yes", variable=self.confirm_exit, value=1).grid(column=1, row=8, sticky=tk.W)
         tk.Radiobutton(w, text="No", variable=self.confirm_exit, value=0).grid(column=1, row=9, sticky=tk.W)
 
+        tk.Label(w, text="Start with the system:").grid(column=0, row=10, sticky=tk.W)
+        self.start_with_system_box = tk.Checkbutton(
+            w,
+            text="Start Check_GIF when I log in" if app.autostart else "Not supported on this system",
+            variable=self.start_with_system,
+            state=tk.NORMAL if app.autostart else tk.DISABLED,
+        )
+        self.start_with_system_box.grid(column=1, row=10, sticky=tk.W)
+
         tk.Button(w, text="Default settings (no save)", command=self.set_defaults).grid(
-            column=0, row=10, sticky=tk.W, padx=11, pady=11
+            column=0, row=11, sticky=tk.W, padx=11, pady=11
         )
         tk.Button(w, text="Close settings", command=self.window.destroy).grid(
-            column=0, row=10, sticky=tk.E, padx=10, pady=10
+            column=0, row=11, sticky=tk.E, padx=10, pady=10
         )
         tk.Button(w, text="Save settings", font=("Verdana", 9, "bold"), background="blue", command=self.save).grid(
-            column=1, row=10, sticky=tk.E, padx=9, pady=9
+            column=1, row=11, sticky=tk.E, padx=9, pady=9
         )
 
     def set_defaults(self) -> None:
@@ -308,6 +323,26 @@ class SettingsWindow:
         self.interval.set(str(DEFAULT_INTERVAL_SECONDS))
         self.reset_after_manual.set(int(defaults.reset_timer_after_manual_check))
         self.confirm_exit.set(int(defaults.confirm_exit))
+        self.start_with_system.set(0)
+
+    def _autostart_enabled(self) -> bool:
+        if self.app.autostart is None:
+            return False
+        try:
+            return self.app.autostart.is_enabled()
+        except OSError as exc:
+            log.warning("Cannot read the autostart entry: %s", exc)
+            return False
+
+    def _apply_autostart(self) -> None:
+        wanted = bool(self.start_with_system.get())
+        if self.app.autostart is None or wanted == self.autostart_was_enabled:
+            return
+        if wanted:
+            self.app.autostart.enable()
+        else:
+            self.app.autostart.disable()
+        self.autostart_was_enabled = wanted
 
     def save(self) -> None:
         interval, is_number = parse_interval(self.interval.get())
@@ -328,6 +363,13 @@ class SettingsWindow:
         except OSError as exc:
             messagebox.showerror("Error", f"The settings cannot be saved:\n{exc}", parent=self.window)
             return
+        try:
+            self._apply_autostart()
+        except OSError as exc:
+            messagebox.showerror(
+                "Error", f"The other settings were saved, but autostart cannot be changed:\n{exc}", parent=self.window
+            )
+            return
         messagebox.showinfo("Success", "Settings saved.", parent=self.window)
         self.window.destroy()
 
@@ -340,5 +382,6 @@ def main() -> None:
         paths.settings_path(),
         state_file=paths.state_path(),
         legacy_settings_files=tuple(paths.legacy_settings_paths()),
+        system_autostart=autostart.system_autostart(),
     )
     root.mainloop()
