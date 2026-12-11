@@ -1,0 +1,249 @@
+"""GUI tests: run the real Tk window against the local fake GIF server.
+
+They need a display; on a headless machine run them with ``xvfb-run pytest``.
+Without a display they are skipped.
+"""
+
+import contextlib
+import gc
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+tk = pytest.importorskip("tkinter")
+
+from check_gif import app as app_module  # noqa: E402
+from check_gif.app import CheckGifApp  # noqa: E402
+from check_gif.settings import Settings, load_settings, save_settings  # noqa: E402
+
+
+class Dialogs:
+    """Records message boxes instead of showing them (they would block the test)."""
+
+    def __init__(self, answer_yes: bool = True) -> None:
+        self.answer_yes = answer_yes
+        self.calls: list[tuple[str, str]] = []
+
+    def factory(self, kind: str, answer: object = None) -> Callable[..., object]:
+        def dialog(title: str, message: str, **_: object) -> object:
+            self.calls.append((kind, title))
+            return self.answer_yes if answer is None else answer
+
+        return dialog
+
+    def kinds(self) -> list[str]:
+        return [kind for kind, _ in self.calls]
+
+
+@pytest.fixture
+def dialogs(monkeypatch: pytest.MonkeyPatch) -> Dialogs:
+    recorder = Dialogs()
+    for kind in ("askyesno", "askokcancel"):
+        monkeypatch.setattr(app_module.messagebox, kind, recorder.factory(kind))
+    for kind in ("showinfo", "showerror", "showwarning"):
+        monkeypatch.setattr(app_module.messagebox, kind, recorder.factory(kind, "ok"))
+    return recorder
+
+
+@pytest.fixture
+def opened_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    urls: list[str] = []
+    monkeypatch.setattr(app_module.webbrowser, "open", urls.append)
+    return urls
+
+
+@pytest.fixture
+def root() -> Iterator[tk.Tk]:
+    try:
+        window = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"no display available: {exc}")
+    yield window
+    with contextlib.suppress(tk.TclError):  # already closed by the test
+        window.destroy()
+    # Collect Tk objects (e.g. PhotoImage) of this window here, in the main thread. Otherwise
+    # the GC may free them later in the worker thread: "RuntimeError: main thread is not in main loop".
+    gc.collect()
+
+
+@pytest.fixture
+def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[..., CheckGifApp]:
+    # The app asks for date.today(); pin it to the date used by the fake server.
+    from tests.conftest import TODAY
+
+    class FixedDate(app_module.date):
+        @classmethod
+        def today(cls):
+            return TODAY
+
+    monkeypatch.setattr(app_module, "date", FixedDate)
+
+    def factory(page: str = "gif_decisions.html", settings: Settings | None = None) -> CheckGifApp:
+        settings_file = tmp_path / "settings"
+        if settings is not None:
+            save_settings(settings_file, settings)
+        return CheckGifApp(root, settings_file, url=fake_gif.url(page))
+
+    return factory
+
+
+def pump_until(root, condition: Callable[[], bool], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not met in time")
+        root.update()
+        time.sleep(0.01)
+
+
+def wait_for_check(app: CheckGifApp) -> None:
+    """Wait for the check started when the window opened."""
+    pump_until(app.root, lambda: app._pending is None and not app.last_check_label.cget("text").endswith(": -"))
+
+
+def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, opened_urls) -> None:
+    app = make_app()
+
+    wait_for_check(app)
+
+    assert app.status_label.cget("text") == "2 new messages on GIF website!"
+    assert dialogs.kinds() == ["askyesno"]
+    assert opened_urls == [app.url]
+
+
+def test_automatic_check_asks_only_once_a_day_but_manual_check_always(make_app, dialogs) -> None:
+    app = make_app()
+    wait_for_check(app)
+
+    app.start_check(manual=False)
+    pump_until(app.root, lambda: app._pending is None)
+    assert dialogs.kinds() == ["askyesno"]
+
+    app.manual_check()
+    pump_until(app.root, lambda: app._pending is None)
+    assert dialogs.kinds() == ["askyesno", "askyesno"]
+
+
+def test_failed_automatic_check_shows_status_without_dialog(make_app, dialogs) -> None:
+    app = make_app(page="status/500")
+
+    wait_for_check(app)
+
+    assert app.status_label.cget("text") == "Check failed"
+    assert dialogs.kinds() == []
+
+
+def test_failed_manual_check_shows_error_dialog(make_app, dialogs) -> None:
+    app = make_app(page="no_table.html")
+    wait_for_check(app)
+
+    app.manual_check()
+    pump_until(app.root, lambda: app._pending is None)
+
+    assert dialogs.kinds() == ["showerror"]
+
+
+def test_check_does_not_freeze_window(make_app) -> None:
+    app = make_app(page="slow")
+
+    # The request takes ~2 s, yet the event loop keeps running and the button is disabled meanwhile.
+    started = time.monotonic()
+    app.root.update()
+    assert time.monotonic() - started < 0.5
+    assert app.check_button.cget("state") == tk.DISABLED
+    assert "Checking" in app.countdown_label.cget("text")
+
+
+def test_disabled_automatic_checking_is_shown(make_app) -> None:
+    app = make_app(settings=Settings(automatic_checking=False))
+    wait_for_check(app)
+
+    assert app.countdown_label.cget("text") == "Automatic checking disabled"
+
+
+def test_manual_check_resets_countdown_when_configured(make_app) -> None:
+    app = make_app(settings=Settings(interval_seconds=300, reset_timer_after_manual_check=True))
+    wait_for_check(app)
+    app.countdown.remaining = 42
+
+    app.manual_check()
+
+    assert app.countdown.remaining == 300
+
+
+def test_manual_check_keeps_countdown_when_configured(make_app) -> None:
+    app = make_app(settings=Settings(interval_seconds=300, reset_timer_after_manual_check=False))
+    wait_for_check(app)
+    app.countdown.remaining = 42
+
+    app.manual_check()
+
+    assert app.countdown.remaining == 42
+
+
+def test_settings_window_saves_and_applies_values(make_app, dialogs, tmp_path) -> None:
+    app = make_app()
+    wait_for_check(app)
+
+    app.open_settings()
+    window = app.settings_window
+    window.automatic_checking.set(0)
+    window.interval.set("99999")
+    window.confirm_exit.set(0)
+    window.save()
+
+    expected = Settings(automatic_checking=False, interval_seconds=3600, confirm_exit=False)
+    assert app.settings == expected
+    assert app.countdown.interval == 3600
+    assert load_settings(tmp_path / "settings") == expected
+    assert dialogs.kinds()[-1] == "showinfo"
+
+
+def test_settings_window_warns_about_text_interval(make_app, dialogs) -> None:
+    app = make_app()
+    wait_for_check(app)
+
+    app.open_settings()
+    app.settings_window.interval.set("abc")
+    app.settings_window.save()
+
+    assert app.settings.interval_seconds == 300
+    assert dialogs.kinds()[-2:] == ["showwarning", "showinfo"]
+
+
+def test_only_one_settings_window(make_app) -> None:
+    app = make_app()
+    app.open_settings()
+    first = app.settings_window
+
+    app.open_settings()
+
+    assert app.settings_window is first
+
+
+def test_quit_without_confirmation(make_app, dialogs, root) -> None:
+    app = make_app(settings=Settings(confirm_exit=False))
+
+    app.confirm_quit()
+
+    assert "askokcancel" not in dialogs.kinds()
+    with pytest.raises(tk.TclError):
+        root.winfo_exists()
+
+
+def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeypatch) -> None:
+    app = make_app()
+    wait_for_check(app)
+    assert app.status_label.cget("text") != "Check failed"
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(app_module.scraper, "check_for_new_messages", broken)
+    app.manual_check()
+    pump_until(app.root, lambda: app._pending is None)
+
+    assert app.status_label.cget("text") == "Check failed"
+    assert dialogs.kinds()[-1] == "showerror"

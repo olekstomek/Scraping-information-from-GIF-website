@@ -1,0 +1,344 @@
+"""Tkinter user interface of Check_GIF."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from collections.abc import Callable
+from concurrent.futures import Future
+from datetime import date
+from pathlib import Path
+from tkinter import messagebox
+
+from check_gif import scraper
+from check_gif.logic import Countdown, should_notify, status_text
+from check_gif.settings import (
+    DEFAULT_INTERVAL_SECONDS,
+    MAX_INTERVAL_SECONDS,
+    MIN_INTERVAL_SECONDS,
+    Settings,
+    clamp_interval,
+    load_settings,
+    save_settings,
+)
+
+log = logging.getLogger(__name__)
+
+POLL_MS = 100
+REPOSITORY_URL = "https://github.com/olekstomek/Scraping-information-from-GIF-website"
+
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+
+def resource_dir() -> Path:
+    """Icons are package data, so they are found from a source checkout, after
+    ``pip install`` and in a PyInstaller bundle (``--add-data check_gif/resources:check_gif/resources``)."""
+    return Path(__file__).resolve().parent / "resources"
+
+
+def settings_path() -> Path:
+    """Where the settings file lives (never the current working directory).
+
+    * frozen executable: next to the .exe, as in the original application,
+    * source checkout (``python script.py``): next to ``script.py``,
+    * installed with pip (``check-gif`` command): the user's config directory,
+      because site-packages may be read-only and is wiped on reinstall.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "settings"
+    if (PROJECT_DIR / "script.py").is_file():
+        return PROJECT_DIR / "settings"
+    if sys.platform == "win32" and os.environ.get("APPDATA"):
+        base = Path(os.environ["APPDATA"])
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "check_gif" / "settings"
+
+
+def run_in_daemon_thread[T](function: Callable[..., T], *args: object) -> Future[T]:
+    """Run ``function`` in a daemon thread and return its Future.
+
+    ThreadPoolExecutor workers are joined at interpreter exit, so closing the
+    window during a slow request left the process alive for up to the HTTP
+    timeout (~35 s). A daemon thread is simply dropped when the app exits.
+    """
+    future: Future[T] = Future()
+
+    def worker() -> None:
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(function(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    threading.Thread(target=worker, name="gif-check", daemon=True).start()
+    return future
+
+
+def set_window_icon(window: tk.Misc, icon_name: str) -> None:
+    # .ico files are only supported by Tk on Windows; elsewhere keep the default icon.
+    try:
+        window.iconbitmap(str(resource_dir() / icon_name))
+    except tk.TclError:
+        log.debug("Icon %s not supported on this platform", icon_name)
+
+
+def center_window(window: tk.Misc, width: int, height: int) -> None:
+    x = (window.winfo_screenwidth() - width) // 2
+    y = (window.winfo_screenheight() - height) // 2
+    window.geometry(f"{width}x{height}+{x}+{y}")
+
+
+class CheckGifApp:
+    WIDTH = 420
+    HEIGHT = 150
+
+    def __init__(self, root: tk.Tk, settings_file: Path, url: str = scraper.URL) -> None:
+        self.root = root
+        self.settings_file = settings_file
+        self.url = url
+        self.settings = load_settings(settings_file)
+        self.countdown = Countdown(self.settings.interval_seconds)
+        self.last_notified: date | None = None
+        self.settings_window: SettingsWindow | None = None
+        self._pending: Future[scraper.CheckResult] | None = None
+
+        root.title("Check_GIF")
+        center_window(root, self.WIDTH, self.HEIGHT)
+        root.minsize(self.WIDTH, self.HEIGHT)
+        set_window_icon(root, "main.ico")
+        root.config(menu=self._create_menu())
+        root.protocol("WM_DELETE_WINDOW", self.confirm_quit)
+
+        self.status_label = tk.Label(root, text="No new messages", font=("Helvetica", 18))
+        self.status_label.pack()
+        self.last_check_label = tk.Label(root, text="Last check new information: -", font=("Helvetica", 9))
+        self.last_check_label.pack()
+        self.check_icon = tk.PhotoImage(file=str(resource_dir() / "check_icon.png"))
+        self.check_button = tk.Button(
+            root,
+            text="Check new communicates",
+            image=self.check_icon,
+            compound="left",
+            activebackground="green",
+            bg="white",
+            command=self.manual_check,
+        )
+        self.check_button.pack()
+        self.countdown_label = tk.Label(root)
+        self.countdown_label.pack(side=tk.BOTTOM)
+
+        self._update_countdown_label()
+        self.root.after(1000, self._tick)
+        self.start_check(manual=False)
+
+    # --- menu -------------------------------------------------------------
+    def _create_menu(self) -> tk.Menu:
+        menubar = tk.Menu(self.root)
+        options = tk.Menu(menubar, tearoff=0)
+        options.add_command(label="Settings", command=self.open_settings)
+        options.add_separator()
+        options.add_command(label="Exit", command=self.confirm_quit)
+        menubar.add_cascade(label="Options", menu=options)
+        menubar.add_command(label="About", command=self.about)
+        return menubar
+
+    def about(self) -> None:
+        messagebox.showinfo(
+            "Information",
+            "The program checks messages on the GIF website (Main Pharmaceutical Inspectorate) "
+            f"and informs about new messages.\nSource code: {REPOSITORY_URL}",
+            parent=self.root,
+        )
+
+    def open_settings(self) -> None:
+        if self.settings_window is not None and self.settings_window.window.winfo_exists():
+            self.settings_window.window.lift()
+            return
+        self.settings_window = SettingsWindow(self)
+
+    def apply_settings(self, settings: Settings) -> None:
+        self.settings = settings
+        self.countdown.interval = settings.interval_seconds
+        save_settings(self.settings_file, settings)
+        self._update_countdown_label()
+
+    def confirm_quit(self) -> None:
+        if not self.settings.confirm_exit or messagebox.askokcancel(
+            "Quit", "Do you really wish to quit?", parent=self.root
+        ):
+            self.root.destroy()
+
+    # --- countdown --------------------------------------------------------
+    def _tick(self) -> None:
+        if self.countdown.tick() and self.settings.automatic_checking:
+            self.start_check(manual=False)
+        self._update_countdown_label()
+        self.root.after(1000, self._tick)
+
+    def _update_countdown_label(self) -> None:
+        if not self.settings.automatic_checking:
+            self.countdown_label.config(text="Automatic checking disabled", fg="red")
+        elif self._pending is not None:
+            self.countdown_label.config(text="Checking new information on GIF website...", fg="orange")
+        else:
+            seconds = self.countdown.remaining
+            self.countdown_label.config(
+                text=f"Time to automate check: {seconds} seconds ({seconds / 60:.2f} minutes)", fg="green"
+            )
+
+    # --- checking ---------------------------------------------------------
+    def manual_check(self) -> None:
+        if self.settings.reset_timer_after_manual_check:
+            self.countdown.reset()
+        self.start_check(manual=True)
+
+    def start_check(self, *, manual: bool) -> None:
+        """Run the HTTP request in a worker thread so the window never freezes."""
+        if self._pending is not None:
+            return
+        self._pending = run_in_daemon_thread(scraper.check_for_new_messages, date.today(), self.url)
+        self.check_button.config(state=tk.DISABLED)
+        self._update_countdown_label()
+        self.root.after(POLL_MS, self._poll_check, manual)
+
+    def _poll_check(self, manual: bool) -> None:
+        future = self._pending
+        if future is None:
+            return
+        if not future.done():
+            self.root.after(POLL_MS, self._poll_check, manual)
+            return
+        self._pending = None
+        self.check_button.config(state=tk.NORMAL)
+        self.last_check_label.config(text=f"Last check new information: {time.asctime()}")
+        self._update_countdown_label()
+        try:
+            result = future.result()
+        except scraper.ScrapeError as exc:
+            self._on_check_failed(exc, manual)
+        except Exception as exc:
+            # A bug must not leave the old "No new messages" on screen next to a fresh check time.
+            log.exception("Unexpected error during check")
+            self._on_check_failed(exc, manual)
+        else:
+            self._on_check_succeeded(result, manual)
+
+    def _on_check_failed(self, error: Exception, manual: bool) -> None:
+        log.warning("Check failed: %s", error)
+        self.status_label.config(text="Check failed", fg="red")
+        # An automatic check must not spam modal dialogs every few minutes when offline.
+        if manual:
+            messagebox.showerror(
+                "Error", f"Problem with downloading information from the site:\n{error}", parent=self.root
+            )
+
+    def _on_check_succeeded(self, result: scraper.CheckResult, manual: bool) -> None:
+        today = date.today()
+        self.status_label.config(text=status_text(result), fg="black")
+        if should_notify(result, today, manual=manual, last_notified=self.last_notified):
+            self.last_notified = today
+            if messagebox.askyesno(
+                "New messages in GIF",
+                "Check new information in Główny Inspektorat Farmaceutyczny (GIF). Open the GIF page with messages?",
+                parent=self.root,
+            ):
+                webbrowser.open(self.url)
+
+
+class SettingsWindow:
+    def __init__(self, app: CheckGifApp) -> None:
+        self.app = app
+        current = app.settings
+        self.window = tk.Toplevel(app.root)
+        self.window.title("Settings")
+        self.window.resizable(False, False)
+        center_window(self.window, 520, 240)
+        set_window_icon(self.window, "settings.ico")
+
+        self.automatic_checking = tk.IntVar(value=int(current.automatic_checking))
+        self.interval = tk.StringVar(value=str(current.interval_seconds))
+        self.reset_after_manual = tk.IntVar(value=int(current.reset_timer_after_manual_check))
+        self.confirm_exit = tk.IntVar(value=int(current.confirm_exit))
+
+        w = self.window
+        tk.Label(w, text="Automatic checking:").grid(column=0, row=0, rowspan=2, sticky=tk.W)
+        tk.Radiobutton(w, text="Turn ON automatic checking", variable=self.automatic_checking, value=1).grid(
+            column=1, row=0, sticky=tk.W
+        )
+        tk.Radiobutton(w, text="Turn OFF automatic checking", variable=self.automatic_checking, value=0).grid(
+            column=1, row=1, sticky=tk.W
+        )
+
+        tk.Label(
+            w, text=f"Frequency of checking (in seconds from {MIN_INTERVAL_SECONDS} to {MAX_INTERVAL_SECONDS}):"
+        ).grid(column=0, row=3, sticky=tk.W)
+        tk.Spinbox(w, textvariable=self.interval, from_=MIN_INTERVAL_SECONDS, to=MAX_INTERVAL_SECONDS).grid(
+            column=1, row=3
+        )
+
+        tk.Label(w, text="After checking manually:").grid(column=0, row=4, rowspan=2, sticky=tk.W)
+        tk.Radiobutton(w, text="New time (reset time)", variable=self.reset_after_manual, value=1).grid(
+            column=1, row=4, sticky=tk.W
+        )
+        tk.Radiobutton(w, text="Continue time", variable=self.reset_after_manual, value=0).grid(
+            column=1, row=5, sticky=tk.W
+        )
+
+        tk.Label(w, text="Confirm exit from application:").grid(column=0, row=8, rowspan=2, sticky=tk.W)
+        tk.Radiobutton(w, text="Yes", variable=self.confirm_exit, value=1).grid(column=1, row=8, sticky=tk.W)
+        tk.Radiobutton(w, text="No", variable=self.confirm_exit, value=0).grid(column=1, row=9, sticky=tk.W)
+
+        tk.Button(w, text="Default settings (no save)", command=self.set_defaults).grid(
+            column=0, row=10, sticky=tk.W, padx=11, pady=11
+        )
+        tk.Button(w, text="Close settings", command=self.window.destroy).grid(
+            column=0, row=10, sticky=tk.E, padx=10, pady=10
+        )
+        tk.Button(w, text="Save settings", font=("Verdana", 9, "bold"), background="blue", command=self.save).grid(
+            column=1, row=10, sticky=tk.E, padx=9, pady=9
+        )
+
+    def set_defaults(self) -> None:
+        defaults = Settings()
+        self.automatic_checking.set(int(defaults.automatic_checking))
+        self.interval.set(str(DEFAULT_INTERVAL_SECONDS))
+        self.reset_after_manual.set(int(defaults.reset_timer_after_manual_check))
+        self.confirm_exit.set(int(defaults.confirm_exit))
+
+    def save(self) -> None:
+        raw_interval = self.interval.get()
+        interval = clamp_interval(raw_interval)
+        if not raw_interval.strip().lstrip("-").isdigit():
+            messagebox.showwarning(
+                "Warning!",
+                f"The value is not a number. The check frequency is set to {interval} seconds.",
+                parent=self.window,
+            )
+        settings = Settings(
+            automatic_checking=bool(self.automatic_checking.get()),
+            interval_seconds=interval,
+            reset_timer_after_manual_check=bool(self.reset_after_manual.get()),
+            confirm_exit=bool(self.confirm_exit.get()),
+        )
+        try:
+            self.app.apply_settings(settings)
+        except OSError as exc:
+            messagebox.showerror("Error", f"The settings cannot be saved:\n{exc}", parent=self.window)
+            return
+        messagebox.showinfo("Success", "Settings saved.", parent=self.window)
+        self.window.destroy()
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    root = tk.Tk()
+    CheckGifApp(root, settings_path())
+    root.mainloop()
