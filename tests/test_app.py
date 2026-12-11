@@ -724,13 +724,21 @@ class TestDecisionKinds:
         assert not app.filter_label.winfo_ismapped()
 
 
+def menu_labels(app: CheckGifApp) -> list[str]:
+    # A menubar may start with a tear-off entry (it does with Tk 8.6, not with Tk 9), which has no label.
+    menu = app.root.nametowidget(app.root.cget("menu"))
+    last = menu.index(tk.END)
+    entries = range(last + 1) if last is not None else ()
+    return [menu.entrycget(i, "label") for i in entries if menu.type(i) != "tearoff"]
+
+
 class TestLanguage:
     def test_polish_by_default(self, make_app) -> None:
         app = make_app()
         wait_for_check(app)
 
         assert app.check_button.cget("text") == "Sprawdź nowe komunikaty"
-        assert app.root.nametowidget(app.root.cget("menu")).entrycget(0, "label") == "Opcje"
+        assert menu_labels(app) == ["Opcje", "O programie"]
         assert app.new_decisions_window.download_buttons[0][1].cget("text") == "Pobierz decyzję"
 
     def test_english_from_the_settings_file(self, make_app) -> None:
@@ -756,7 +764,7 @@ class TestLanguage:
         assert app.status_label.cget("text") == "3 new messages on GIF website!"
         assert app.check_button.cget("text") == "Check new communicates"
         assert app.last_check_label.cget("text").startswith("Last check new information: ")
-        assert app.root.nametowidget(app.root.cget("menu")).entrycget(0, "label") == "Options"
+        assert menu_labels(app) == ["Options", "About"]
         assert app.new_decisions_window is decisions
         assert decisions.window.title() == "New messages in GIF"
         assert decisions.open_page_button.cget("text") == "Open register page"
