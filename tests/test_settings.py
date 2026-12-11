@@ -63,6 +63,7 @@ def test_round_trip_is_versioned_json(tmp_path: Path) -> None:
         "reset_timer_after_manual_check": False,
         "confirm_exit": True,
         "ignored_decision_kinds": [],
+        "language": "pl",
     }
     assert load_settings(path) == settings
 
@@ -239,7 +240,7 @@ class TestIgnoredDecisionKinds:
 
         assert settings == Settings(interval_seconds=900, confirm_exit=False, ignored_decision_kinds=())
         save_settings(path, settings)
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 2
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 3
 
     @pytest.mark.parametrize(
         "value", ['"Wstrzymanie reklam"', "[1]", '{"Wstrzymanie reklam": true}', "null", '["ok", null]']
@@ -247,5 +248,51 @@ class TestIgnoredDecisionKinds:
     def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
         path = tmp_path / "settings.json"
         path.write_text(f'{{"version": 2, "ignored_decision_kinds": {value}}}', encoding="utf-8")
+
+        assert load_settings(path) == Settings()
+
+
+class TestLanguage:
+    def test_default_is_polish(self) -> None:
+        assert Settings().language == "pl"
+
+    def test_version_2_file_is_migrated_to_polish(self, tmp_path: Path) -> None:
+        # Version 2 had no language: the program was in English. Polish is the default now.
+        path = tmp_path / "settings.json"
+        path.write_text(
+            '{"version": 2, "interval_seconds": 900, "ignored_decision_kinds": ["Wstrzymanie reklam"]}',
+            encoding="utf-8",
+        )
+
+        settings = load_settings(path)
+
+        assert settings == Settings(interval_seconds=900, ignored_decision_kinds=("Wstrzymanie reklam",), language="pl")
+        save_settings(path, settings)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert saved["version"] == 3
+        assert saved["language"] == "pl"
+
+    def test_version_1_file_is_migrated_through_every_step(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text('{"version": 1, "confirm_exit": false}', encoding="utf-8")
+
+        assert load_settings(path) == Settings(confirm_exit=False, ignored_decision_kinds=(), language="pl")
+
+    def test_chosen_language_is_kept(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        save_settings(path, Settings(language="en"))
+
+        assert load_settings(path).language == "en"
+
+    def test_unknown_language_falls_back_to_polish_without_losing_other_settings(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text('{"version": 3, "interval_seconds": 900, "language": "de"}', encoding="utf-8")
+
+        assert load_settings(path) == Settings(interval_seconds=900, language="pl")
+
+    @pytest.mark.parametrize("value", ["1", "null", "true", '["en"]'])
+    def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text(f'{{"version": 3, "interval_seconds": 900, "language": {value}}}', encoding="utf-8")
 
         assert load_settings(path) == Settings()

@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
+from check_gif import i18n
 from check_gif.logic import (
     Countdown,
     day_counter,
@@ -14,6 +15,12 @@ from check_gif.logic import (
 from check_gif.register import CheckResult, Decision, NewDecision, Product, Reason, Seen
 
 TODAY = date(2026, 12, 10)
+
+
+@pytest.fixture(autouse=True)
+def english() -> None:
+    """These tests check the English texts; test_i18n.py and the GUI tests cover Polish."""
+    i18n.set_language("en")
 
 
 def new(title: str, number: int, of_day: int, day: date = TODAY, **details: str) -> NewDecision:
@@ -163,3 +170,27 @@ class TestFilterWarning:
         text = filter_warning(("Stary rodzaj",))
 
         assert "Wstrzymanie reklam" in text
+
+
+class TestPolish:
+    @pytest.fixture(autouse=True)
+    def polish(self) -> None:
+        i18n.set_language("pl")
+
+    def test_status_text(self) -> None:
+        assert status_text(NONE) == "Brak nowych komunikatów"
+        assert status_text(NEW) == "2 nowe komunikaty na stronie GIF!"
+
+    def test_day_counter(self) -> None:
+        found_at = datetime(2026, 12, 10, 18, 9)
+        assert day_counter(new("A", 2, 3), TODAY, found_at) == "(2/3 dzisiaj, znaleziono o 18:09)"
+        assert day_counter(new("A", 1, 1, date(2026, 12, 9)), TODAY) == "(1/1 wczoraj)"
+        assert day_counter(new("A", 1, 2, date(2026, 12, 5)), TODAY) == "(1/2 z dnia 2026-12-05)"
+
+    def test_missing_product(self) -> None:
+        assert entry_text(new("", 1, 1), TODAY) == "• (brak nazwy produktu)\n   (1/1 dzisiaj)"
+
+    def test_filter_warning_keeps_kind_names_from_the_register(self) -> None:
+        text = filter_warning(("Wstrzymanie reklam",))
+        assert text.startswith("⚠ Filtr: nie wszystkie decyzje są zgłaszane")
+        assert "Wycofanie z obrotu, Wstrzymanie w obrocie, Zakaz wprowadzania, Ponowne dopuszczenie" in text

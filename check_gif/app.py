@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 import tkinter as tk
 import webbrowser
 from collections.abc import Callable
@@ -13,7 +12,8 @@ from datetime import date, datetime
 from pathlib import Path
 from tkinter import messagebox
 
-from check_gif import autostart, paths, register
+from check_gif import autostart, i18n, paths, register
+from check_gif.i18n import tr
 from check_gif.logic import (
     MAX_LISTED,
     Countdown,
@@ -103,6 +103,7 @@ class CheckGifApp:
         self.url = url
         self.page_url = page_url
         self.settings = load_settings(settings_file, legacy_settings_files)
+        i18n.set_language(self.settings.language)
         self.countdown = Countdown(self.settings.interval_seconds)
         self.seen = load_seen(self.state_file)
         # ETag / Last-Modified of the last download, so an unchanged register is not downloaded again.
@@ -111,22 +112,24 @@ class CheckGifApp:
         self.settings_window: SettingsWindow | None = None
         self.new_decisions_window: NewDecisionsWindow | None = None
         self._pending: Future[register.CheckResult] | None = None
+        # What the status line shows, kept so it can be shown again in another language:
+        # None = nothing checked yet, a CheckResult, or an exception of the failed check.
+        self._last_outcome: register.CheckResult | Exception | None = None
+        self._last_check_time: datetime | None = None
 
         root.title("Check_GIF")
         center_window(root, self.WIDTH, self.HEIGHT)
         root.minsize(self.WIDTH, self.HEIGHT)
         set_window_icon(root, "main.ico")
-        root.config(menu=self._create_menu())
         root.protocol("WM_DELETE_WINDOW", self.confirm_quit)
 
-        self.status_label = tk.Label(root, text="No new messages", font=("Helvetica", 18))
+        self.status_label = tk.Label(root, font=("Helvetica", 18))
         self.status_label.pack()
-        self.last_check_label = tk.Label(root, text="Last check new information: -", font=("Helvetica", 9))
+        self.last_check_label = tk.Label(root, font=("Helvetica", 9))
         self.last_check_label.pack()
         self.check_icon = tk.PhotoImage(master=root, file=str(resource_dir() / "check_icon.png"))
         self.check_button = tk.Button(
             root,
-            text="Check new communicates",
             image=self.check_icon,
             compound="left",
             activebackground="green",
@@ -140,30 +143,47 @@ class CheckGifApp:
         )
         self.countdown_label = tk.Label(root)
         self.countdown_label.pack(side=tk.BOTTOM)
-        self._update_filter_label()
-
-        self._update_countdown_label()
+        self._update_texts()
         self.root.after(1000, self._tick)
         self.start_check(manual=False)
+
+    # --- texts ------------------------------------------------------------
+    def _update_texts(self) -> None:
+        """(Re)write every text of the main window in the current language."""
+        self.root.config(menu=self._create_menu())
+        self.check_button.config(text=tr("button.check"))
+        self._update_status_label()
+        self._update_last_check_label()
+        self._update_countdown_label()
+        self._update_filter_label()
+
+    def _update_status_label(self) -> None:
+        outcome = self._last_outcome
+        if isinstance(outcome, Exception):
+            self.status_label.config(text=tr("status.failed"), fg="red")
+        elif outcome is None:
+            self.status_label.config(text=tr("status.none"), fg="black")
+        else:
+            self.status_label.config(text=status_text(outcome), fg="black")
+
+    def _update_last_check_label(self) -> None:
+        when = self._last_check_time
+        text = f"{when:%Y-%m-%d %H:%M:%S}" if when is not None else tr("last_check.never")
+        self.last_check_label.config(text=tr("last_check", time=text))
 
     # --- menu -------------------------------------------------------------
     def _create_menu(self) -> tk.Menu:
         menubar = tk.Menu(self.root)
         options = tk.Menu(menubar, tearoff=0)
-        options.add_command(label="Settings", command=self.open_settings)
+        options.add_command(label=tr("menu.settings"), command=self.open_settings)
         options.add_separator()
-        options.add_command(label="Exit", command=self.confirm_quit)
-        menubar.add_cascade(label="Options", menu=options)
-        menubar.add_command(label="About", command=self.about)
+        options.add_command(label=tr("menu.exit"), command=self.confirm_quit)
+        menubar.add_cascade(label=tr("menu.options"), menu=options)
+        menubar.add_command(label=tr("menu.about"), command=self.about)
         return menubar
 
     def about(self) -> None:
-        messagebox.showinfo(
-            "Information",
-            "The program checks the register of decisions of GIF (Main Pharmaceutical Inspectorate) "
-            f"and informs about new decisions.\nSource code: {REPOSITORY_URL}",
-            parent=self.root,
-        )
+        messagebox.showinfo(tr("about.title"), tr("about.text", url=REPOSITORY_URL), parent=self.root)
 
     def open_settings(self) -> None:
         if self.settings_window is not None and self.settings_window.window.winfo_exists():
@@ -175,10 +195,20 @@ class CheckGifApp:
         # Save first: if it fails (OSError), the running app must keep the old settings,
         # because the user is told that nothing was saved.
         save_settings(self.settings_file, settings)
+        language_changed = settings.language != self.settings.language
         self.settings = settings
         self.countdown.interval = settings.interval_seconds
-        self._update_countdown_label()
-        self._update_filter_label()
+        if language_changed:
+            # The new language is used right away: the main window and an open list of new
+            # decisions are rewritten (the settings window closes after saving anyway).
+            i18n.set_language(settings.language)
+            self._update_texts()
+            window = self.new_decisions_window
+            if window is not None and window.window.winfo_exists():
+                window.update_texts()
+        else:
+            self._update_countdown_label()
+            self._update_filter_label()
 
     def _update_filter_label(self) -> None:
         text = filter_warning(self.settings.ignored_decision_kinds)
@@ -196,7 +226,7 @@ class CheckGifApp:
 
     def confirm_quit(self) -> None:
         if not self.settings.confirm_exit or messagebox.askokcancel(
-            "Quit", "Do you really wish to quit?", parent=self.root
+            tr("quit.title"), tr("quit.text"), parent=self.root
         ):
             self.root.destroy()
 
@@ -209,13 +239,13 @@ class CheckGifApp:
 
     def _update_countdown_label(self) -> None:
         if not self.settings.automatic_checking:
-            self.countdown_label.config(text="Automatic checking disabled", fg="red")
+            self.countdown_label.config(text=tr("countdown.disabled"), fg="red")
         elif self._pending is not None:
-            self.countdown_label.config(text="Checking new information on GIF website...", fg="orange")
+            self.countdown_label.config(text=tr("countdown.checking"), fg="orange")
         else:
             seconds = self.countdown.remaining
             self.countdown_label.config(
-                text=f"Time to automate check: {seconds} seconds ({seconds / 60:.2f} minutes)", fg="green"
+                text=tr("countdown.remaining", seconds=seconds, minutes=seconds / 60), fg="green"
             )
 
     # --- checking ---------------------------------------------------------
@@ -257,7 +287,8 @@ class CheckGifApp:
             return
         self._pending = None
         self.check_button.config(state=tk.NORMAL)
-        self.last_check_label.config(text=f"Last check new information: {time.asctime()}")
+        self._last_check_time = datetime.now()
+        self._update_last_check_label()
         self._update_countdown_label()
         try:
             result = future.result()
@@ -272,15 +303,15 @@ class CheckGifApp:
 
     def _on_check_failed(self, error: Exception, manual: bool) -> None:
         log.warning("Check failed: %s", error)
-        self.status_label.config(text="Check failed", fg="red")
+        self._last_outcome = error
+        self._update_status_label()
         # An automatic check must not spam modal dialogs every few minutes when offline.
         if manual:
-            messagebox.showerror(
-                "Error", f"Problem with downloading information from the site:\n{error}", parent=self.root
-            )
+            messagebox.showerror(tr("error.title"), tr("error.download", error=error), parent=self.root)
 
     def _on_check_succeeded(self, result: register.CheckResult, manual: bool) -> None:
-        self.status_label.config(text=status_text(result), fg="black")
+        self._last_outcome = result
+        self._update_status_label()
         notify = should_notify(result)
         self._remember_seen(result)
         if notify:
@@ -318,9 +349,7 @@ class NewDecisionsWindow:
 
     WIDTH = 640
     HEIGHT = 480
-    TITLE = "New messages in GIF"
     WHEEL_EVENTS = ("<MouseWheel>", "<Button-4>", "<Button-5>")
-    HEADER = "New decisions in the register of Główny Inspektorat Farmaceutyczny (GIF):"
 
     def __init__(self, app: CheckGifApp) -> None:
         self.app = app
@@ -328,21 +357,20 @@ class NewDecisionsWindow:
         self.entries: list[tuple[register.NewDecision, date, datetime | None]] = []
         self.download_buttons: list[tuple[register.Decision, tk.Button]] = []
         self.window = tk.Toplevel(app.root)
-        self.window.title(self.TITLE)
         center_window(self.window, self.WIDTH, self.HEIGHT)
         self.window.minsize(400, 250)
         set_window_icon(self.window, "main.ico")
         self.window.bind("<Escape>", lambda _event: self.close())
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
-        tk.Label(self.window, text=self.HEADER, font=("Helvetica", 10, "bold"), anchor=tk.W).pack(
-            fill=tk.X, padx=8, pady=(8, 4)
-        )
+        self.header = tk.Label(self.window, font=("Helvetica", 10, "bold"), anchor=tk.W)
+        self.header.pack(fill=tk.X, padx=8, pady=(8, 4))
         buttons = tk.Frame(self.window)
         buttons.pack(side=tk.BOTTOM, fill=tk.X, padx=8, pady=8)
-        self.open_page_button = tk.Button(buttons, text="Open register page", command=app.open_register_page)
+        self.open_page_button = tk.Button(buttons, command=app.open_register_page)
         self.open_page_button.pack(side=tk.LEFT)
-        tk.Button(buttons, text="Close", command=self.close).pack(side=tk.RIGHT)
+        self.close_button = tk.Button(buttons, command=self.close)
+        self.close_button.pack(side=tk.RIGHT)
 
         # The list scrolls: after a long weekend it may not fit on the screen.
         body = tk.Frame(self.window)
@@ -361,6 +389,18 @@ class NewDecisionsWindow:
         # list without a global bind_all (which would take the wheel from every other window).
         for sequence in self.WHEEL_EVENTS:
             self.window.bind(sequence, self._on_mouse_wheel)
+        self._update_static_texts()
+
+    def _update_static_texts(self) -> None:
+        self.window.title(tr("decisions.title"))
+        self.header.config(text=tr("decisions.header"))
+        self.open_page_button.config(text=tr("decisions.open_page"))
+        self.close_button.config(text=tr("decisions.close"))
+
+    def update_texts(self) -> None:
+        """Rewrite the window in the current language (after it was changed in the settings)."""
+        self._update_static_texts()
+        self._rebuild()
 
     def add(self, result: register.CheckResult) -> None:
         today = result.today or date.today()
@@ -379,7 +419,7 @@ class NewDecisionsWindow:
             url = download_url(new_decision.decision)
             button = tk.Button(
                 item,
-                text="Download decision",
+                text=tr("decisions.download"),
                 state=tk.NORMAL if url else tk.DISABLED,
                 command=(lambda u=url: webbrowser.open(u)) if url else None,
             )
@@ -394,9 +434,7 @@ class NewDecisionsWindow:
             ).pack(side=tk.LEFT, fill=tk.X, expand=True)
         hidden = len(self.entries) - MAX_LISTED
         if hidden > 0:
-            tk.Label(self.list_frame, text=f"… and {hidden} more (see the register page).", anchor=tk.W).pack(
-                fill=tk.X, pady=4
-            )
+            tk.Label(self.list_frame, text=tr("decisions.more", count=hidden), anchor=tk.W).pack(fill=tk.X, pady=4)
         self.canvas.yview_moveto(0)
 
     def _on_mouse_wheel(self, event: tk.Event) -> None:
@@ -425,7 +463,7 @@ class SettingsWindow:
         self.app = app
         current = app.settings
         self.window = tk.Toplevel(app.root)
-        self.window.title("Settings")
+        self.window.title(tr("settings.title"))
         self.window.resizable(False, False)
         set_window_icon(self.window, "settings.ico")
 
@@ -433,6 +471,7 @@ class SettingsWindow:
         self.interval = tk.StringVar(value=str(current.interval_seconds))
         self.reset_after_manual = tk.IntVar(value=int(current.reset_timer_after_manual_check))
         self.confirm_exit = tk.IntVar(value=int(current.confirm_exit))
+        self.language = tk.StringVar(value=current.language)
         # Read from the system, not from settings.json: the entry may have been removed by hand.
         self.autostart_was_enabled = self._autostart_enabled()
         self.start_with_system = tk.IntVar(value=int(self.autostart_was_enabled))
@@ -447,57 +486,67 @@ class SettingsWindow:
         }
 
         w = self.window
-        tk.Label(w, text="Automatic checking:").grid(column=0, row=0, rowspan=2, sticky=tk.W)
-        tk.Radiobutton(w, text="Turn ON automatic checking", variable=self.automatic_checking, value=1).grid(
+        tk.Label(w, text=tr("settings.automatic")).grid(column=0, row=0, rowspan=2, sticky=tk.W)
+        tk.Radiobutton(w, text=tr("settings.automatic.on"), variable=self.automatic_checking, value=1).grid(
             column=1, row=0, sticky=tk.W
         )
-        tk.Radiobutton(w, text="Turn OFF automatic checking", variable=self.automatic_checking, value=0).grid(
+        tk.Radiobutton(w, text=tr("settings.automatic.off"), variable=self.automatic_checking, value=0).grid(
             column=1, row=1, sticky=tk.W
         )
 
-        tk.Label(
-            w, text=f"Frequency of checking (in seconds from {MIN_INTERVAL_SECONDS} to {MAX_INTERVAL_SECONDS}):"
-        ).grid(column=0, row=3, sticky=tk.W)
+        tk.Label(w, text=tr("settings.interval", min=MIN_INTERVAL_SECONDS, max=MAX_INTERVAL_SECONDS)).grid(
+            column=0, row=3, sticky=tk.W
+        )
         tk.Spinbox(w, textvariable=self.interval, from_=MIN_INTERVAL_SECONDS, to=MAX_INTERVAL_SECONDS).grid(
             column=1, row=3
         )
 
-        tk.Label(w, text="After checking manually:").grid(column=0, row=4, rowspan=2, sticky=tk.W)
-        tk.Radiobutton(w, text="New time (reset time)", variable=self.reset_after_manual, value=1).grid(
+        tk.Label(w, text=tr("settings.after_manual")).grid(column=0, row=4, rowspan=2, sticky=tk.W)
+        tk.Radiobutton(w, text=tr("settings.after_manual.reset"), variable=self.reset_after_manual, value=1).grid(
             column=1, row=4, sticky=tk.W
         )
-        tk.Radiobutton(w, text="Continue time", variable=self.reset_after_manual, value=0).grid(
+        tk.Radiobutton(w, text=tr("settings.after_manual.continue"), variable=self.reset_after_manual, value=0).grid(
             column=1, row=5, sticky=tk.W
         )
 
-        tk.Label(w, text="Confirm exit from application:").grid(column=0, row=8, rowspan=2, sticky=tk.W)
-        tk.Radiobutton(w, text="Yes", variable=self.confirm_exit, value=1).grid(column=1, row=8, sticky=tk.W)
-        tk.Radiobutton(w, text="No", variable=self.confirm_exit, value=0).grid(column=1, row=9, sticky=tk.W)
+        # Each language under its own name, so it can be found whatever language is shown now.
+        tk.Label(w, text=tr("settings.language")).grid(column=0, row=6, rowspan=2, sticky=tk.NW)
+        for row, (code, name) in enumerate(i18n.LANGUAGE_NAMES.items(), start=6):
+            tk.Radiobutton(w, text=name, variable=self.language, value=code).grid(column=1, row=row, sticky=tk.W)
 
-        tk.Label(w, text="Start with the system:").grid(column=0, row=10, sticky=tk.W)
+        tk.Label(w, text=tr("settings.confirm_exit")).grid(column=0, row=8, rowspan=2, sticky=tk.W)
+        tk.Radiobutton(w, text=tr("settings.yes"), variable=self.confirm_exit, value=1).grid(
+            column=1, row=8, sticky=tk.W
+        )
+        tk.Radiobutton(w, text=tr("settings.no"), variable=self.confirm_exit, value=0).grid(
+            column=1, row=9, sticky=tk.W
+        )
+
+        tk.Label(w, text=tr("settings.autostart")).grid(column=0, row=10, sticky=tk.W)
         self.start_with_system_box = tk.Checkbutton(
             w,
-            text="Start Check_GIF when I log in" if app.autostart else "Not supported on this system",
+            text=tr("settings.autostart.box") if app.autostart else tr("settings.autostart.unsupported"),
             variable=self.start_with_system,
             state=tk.NORMAL if app.autostart else tk.DISABLED,
         )
         self.start_with_system_box.grid(column=1, row=10, sticky=tk.W)
 
         first_kind_row = 11
-        tk.Label(w, text="Notify about decisions\n(new kinds are always reported):", justify=tk.LEFT).grid(
+        tk.Label(w, text=tr("settings.kinds"), justify=tk.LEFT).grid(
             column=0, row=first_kind_row, rowspan=len(kinds), sticky=tk.NW
         )
         for row, (kind, variable) in enumerate(self.notify_about.items(), start=first_kind_row):
             tk.Checkbutton(w, text=kind, variable=variable).grid(column=1, row=row, sticky=tk.W)
 
         buttons_row = first_kind_row + len(kinds)
-        tk.Button(w, text="Default settings (no save)", command=self.set_defaults).grid(
-            column=0, row=buttons_row, sticky=tk.W, padx=11, pady=11
+        # One frame for both, so a longer translation pushes the column wider instead of overlapping.
+        left_buttons = tk.Frame(w)
+        left_buttons.grid(column=0, row=buttons_row, sticky=tk.EW, padx=10, pady=10)
+        tk.Button(left_buttons, text=tr("settings.defaults"), command=self.set_defaults).pack(side=tk.LEFT)
+        tk.Button(left_buttons, text=tr("settings.close"), command=self.window.destroy).pack(
+            side=tk.RIGHT, padx=(10, 0)
         )
-        tk.Button(w, text="Close settings", command=self.window.destroy).grid(
-            column=0, row=buttons_row, sticky=tk.E, padx=10, pady=10
-        )
-        tk.Button(w, text="Save settings", font=("Verdana", 9, "bold"), background="blue", command=self.save).grid(
+        tk.Button(w, text=tr("settings.save"), font=("Verdana", 9, "bold"), background="blue", command=self.save).grid(
             column=1, row=buttons_row, sticky=tk.E, padx=9, pady=9
         )
         # Sized to its content (the font differs between systems), then centred.
@@ -510,6 +559,7 @@ class SettingsWindow:
         self.interval.set(str(DEFAULT_INTERVAL_SECONDS))
         self.reset_after_manual.set(int(defaults.reset_timer_after_manual_check))
         self.confirm_exit.set(int(defaults.confirm_exit))
+        self.language.set(defaults.language)
         self.start_with_system.set(0)
         for variable in self.notify_about.values():
             variable.set(1)
@@ -536,19 +586,12 @@ class SettingsWindow:
     def save(self) -> None:
         ignored = tuple(kind for kind, variable in self.notify_about.items() if not variable.get())
         if len(ignored) == len(self.notify_about):
-            messagebox.showwarning(
-                "Warning!",
-                "Select at least one kind of decision to be notified about "
-                "(to stop the checks, turn off automatic checking).",
-                parent=self.window,
-            )
+            messagebox.showwarning(tr("settings.warning.title"), tr("settings.warning.no_kind"), parent=self.window)
             return
         interval, is_number = parse_interval(self.interval.get())
         if not is_number:
             messagebox.showwarning(
-                "Warning!",
-                f"The value is not a number. The check frequency is set to {interval} seconds.",
-                parent=self.window,
+                tr("settings.warning.title"), tr("settings.warning.not_number", interval=interval), parent=self.window
             )
         settings = Settings(
             automatic_checking=bool(self.automatic_checking.get()),
@@ -556,20 +599,19 @@ class SettingsWindow:
             reset_timer_after_manual_check=bool(self.reset_after_manual.get()),
             confirm_exit=bool(self.confirm_exit.get()),
             ignored_decision_kinds=ignored,
+            language=self.language.get(),
         )
         try:
             self.app.apply_settings(settings)
         except OSError as exc:
-            messagebox.showerror("Error", f"The settings cannot be saved:\n{exc}", parent=self.window)
+            messagebox.showerror(tr("error.title"), tr("settings.error.save", error=exc), parent=self.window)
             return
         try:
             self._apply_autostart()
         except OSError as exc:
-            messagebox.showerror(
-                "Error", f"The other settings were saved, but autostart cannot be changed:\n{exc}", parent=self.window
-            )
+            messagebox.showerror(tr("error.title"), tr("settings.error.autostart", error=exc), parent=self.window)
             return
-        messagebox.showinfo("Success", "Settings saved.", parent=self.window)
+        messagebox.showinfo(tr("settings.saved.title"), tr("settings.saved"), parent=self.window)
         self.window.destroy()
 
 

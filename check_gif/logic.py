@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 
+from check_gif.i18n import tr, tr_plural
 from check_gif.register import DECISION_KINDS, CheckResult, Decision, NewDecision, normalize_kind
 
 
@@ -37,10 +38,7 @@ def filter_warning(ignored_kinds: tuple[str, ...]) -> str:
     if not ignored:
         return ""
     wanted = [kind for kind in DECISION_KINDS if normalize_kind(kind) not in ignored]
-    return (
-        "⚠ Filtered: not all decisions are reported, only these kinds chosen in the settings: "
-        f"{', '.join(wanted) or '(none of the known kinds)'} (and kinds GIF may add in the future)."
-    )
+    return tr("filter.warning", kinds=", ".join(wanted) or tr("filter.no_known_kinds"))
 
 
 def should_notify(result: CheckResult) -> bool:
@@ -56,10 +54,8 @@ def should_notify(result: CheckResult) -> bool:
 
 def status_text(result: CheckResult) -> str:
     if result.new_messages == 0:
-        return "No new messages"
-    if result.new_messages == 1:
-        return "1 new message on GIF website!"
-    return f"{result.new_messages} new messages on GIF website!"
+        return tr("status.none")
+    return tr_plural("status.new", result.new_messages)
 
 
 # The window scrolls, so every new decision gets its "Download decision" button; the cap only
@@ -69,17 +65,17 @@ MAX_TITLE_LENGTH = 200
 
 
 def day_counter(new_decision: NewDecision, today: date, found_at: datetime | None = None) -> str:
-    """E.g. "(2/3 today, found at 18:09)": the 2nd of 3 decisions published today,
-    found by the check at 18:09."""
+    """E.g. "(2/3 today, found at 18:09)" ("(2/3 dzisiaj, znaleziono o 18:09)"): the 2nd of
+    3 decisions published today, found by the check at 18:09."""
     day = new_decision.decision.issued
     if day == today:
-        when = "today"
+        when = tr("counter.today")
     elif day == today - timedelta(days=1):
-        when = "yesterday"
+        when = tr("counter.yesterday")
     else:
-        when = f"on {day.isoformat()}"
-    found = f", found at {found_at:%H:%M}" if found_at is not None else ""
-    return f"({new_decision.number}/{new_decision.of_day} {when}{found})"
+        when = tr("counter.on_day", day=day.isoformat())
+    found = tr("counter.found_at", time=f"{found_at:%H:%M}") if found_at is not None else ""
+    return tr("counter", number=new_decision.number, of_day=new_decision.of_day, when=when, found=found)
 
 
 def _shorten(text: str) -> str:
@@ -98,7 +94,7 @@ def entry_text(new_decision: NewDecision, today: date, found_at: datetime | None
     A decision with several reasons (e.g. withdrawal and a ban on placing on the market of
     the same product) is one item."""
     decision = new_decision.decision
-    lines = [f"• {_shorten(decision.title or '(no product name)')}"]
+    lines = [f"• {_shorten(decision.title or tr('decisions.no_product_name'))}"]
     if decision.details:
         lines.append(f"   {_shorten(decision.details)}")
     lines.append(f"   {day_counter(new_decision, today, found_at)}")

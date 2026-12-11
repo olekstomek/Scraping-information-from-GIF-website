@@ -58,3 +58,13 @@ def no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolated_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """No test may read or write the real user's settings."""
     monkeypatch.setenv("CHECK_GIF_CONFIG_DIR", str(tmp_path_factory.mktemp("config")))
+
+
+@pytest.fixture(autouse=True)
+def default_language() -> Iterator[None]:
+    """Every test starts in the default language (Polish); the language is a global setting."""
+    from check_gif import i18n
+
+    i18n.set_language(i18n.DEFAULT_LANGUAGE)
+    yield
+    i18n.set_language(i18n.DEFAULT_LANGUAGE)

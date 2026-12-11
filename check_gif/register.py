@@ -46,6 +46,8 @@ from datetime import date, datetime
 import requests
 from lxml import etree
 
+from check_gif.i18n import tr
+
 log = logging.getLogger(__name__)
 
 DEFAULT_URL = "https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml"
@@ -241,13 +243,13 @@ def fetch_register(
         with http.get(url, timeout=timeout, headers=headers, stream=True) as response:
             if response.status_code == requests.codes.not_modified:
                 if validators is None:
-                    raise RegisterError(f"Cannot download {url}: unexpected HTTP 304 Not Modified")
+                    raise RegisterError(tr("register.not_modified", url=url))
                 return Download(None, validators)
             response.raise_for_status()
             content = _read_limited(response, url)
             fresh = Validators(response.headers.get("ETag"), response.headers.get("Last-Modified"))
     except requests.RequestException as exc:
-        raise RegisterError(f"Cannot download {url}: {exc}") from exc
+        raise RegisterError(tr("register.download_failed", url=url, error=exc)) from exc
     finally:
         if session is None:
             http.close()
@@ -255,7 +257,7 @@ def fetch_register(
 
 
 def _read_limited(response: requests.Response, url: str) -> bytes:
-    too_big = RegisterError(f"Cannot download {url}: the file is larger than {MAX_DOWNLOAD_BYTES} bytes")
+    too_big = RegisterError(tr("register.too_big", url=url, limit=MAX_DOWNLOAD_BYTES))
     length = response.headers.get("Content-Length", "")
     if length.isdigit() and int(length) > MAX_DOWNLOAD_BYTES:
         raise too_big
@@ -287,16 +289,16 @@ def parse_register(content: bytes) -> list[Decision]:
     content is not the register, e.g. an HTML maintenance page served with status 200.
     """
     if not content or not content.strip():
-        raise RegisterError("The register file is empty")
+        raise RegisterError(tr("register.empty"))
     try:
         root = etree.fromstring(content, _PARSER)
     except (etree.XMLSyntaxError, ValueError) as exc:
-        raise RegisterError(f"The register is not valid XML: {exc}") from exc
+        raise RegisterError(tr("register.invalid_xml", error=exc)) from exc
     if root.getroottree().docinfo.doctype:
         # The real export has none; a DTD in a file from the internet is only good for entity tricks.
-        raise RegisterError("The register contains a DTD (<!DOCTYPE ...>), which is not allowed")
+        raise RegisterError(tr("register.dtd"))
     if _local_name(root) != "Decyzje":
-        raise RegisterError(f"Unexpected XML root <{_local_name(root)}> - did the export format change?")
+        raise RegisterError(tr("register.unexpected_root", root=_local_name(root)))
 
     decisions = []
     for element in _children(root, "Decyzja"):
@@ -304,7 +306,7 @@ def parse_register(content: bytes) -> list[Decision]:
         if decision is not None:
             decisions.append(decision)
     if not decisions:
-        raise RegisterError("The register does not contain any decisions - did the export format change?")
+        raise RegisterError(tr("register.no_decisions"))
     return decisions
 
 
