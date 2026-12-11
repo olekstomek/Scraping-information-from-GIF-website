@@ -61,16 +61,23 @@ def opened_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 @pytest.fixture
 def root() -> Iterator[tk.Tk]:
-    try:
-        window = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"no display available: {exc}")
-    yield window
-    with contextlib.suppress(tk.TclError):  # already closed by the test
-        window.destroy()
-    # Collect Tk objects (e.g. PhotoImage) of this window here, in the main thread. Otherwise
-    # the GC may free them later in the worker thread: "RuntimeError: main thread is not in main loop".
+    # Tk objects (PhotoImage, Variable) call into Tcl from __del__. If the cyclic GC happens to run
+    # in a worker thread (the check thread or the fake server), that call comes from the wrong thread
+    # while the main thread is inside Tcl, e.g. creating the next window's image: on Windows this
+    # failed at random with an empty TclError. So during GUI tests the GC only runs here, in the main thread.
     gc.collect()
+    gc.disable()
+    try:
+        try:
+            window = tk.Tk()
+        except tk.TclError as exc:
+            pytest.skip(f"no display available: {exc}")
+        yield window
+        with contextlib.suppress(tk.TclError):  # already closed by the test
+            window.destroy()
+        gc.collect()
+    finally:
+        gc.enable()
 
 
 @pytest.fixture
