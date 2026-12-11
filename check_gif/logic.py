@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from check_gif.scraper import CheckResult, NewEntry
 
@@ -54,8 +54,9 @@ MAX_LISTED = 10
 MAX_TITLE_LENGTH = 200
 
 
-def day_counter(new_entry: NewEntry, today: date) -> str:
-    """E.g. "(2/3 today)": the 2nd of 3 announcements published today."""
+def day_counter(new_entry: NewEntry, today: date, found_at: datetime | None = None) -> str:
+    """E.g. "(2/3 today, found at 18:09)": the 2nd of 3 announcements published today,
+    found by the check at 18:09."""
     day = new_entry.entry.published
     if day == today:
         when = "today"
@@ -63,18 +64,19 @@ def day_counter(new_entry: NewEntry, today: date) -> str:
         when = "yesterday"
     else:
         when = f"on {day.isoformat()}"
-    return f"({new_entry.number}/{new_entry.of_day} {when})"
+    found = f", found at {found_at:%H:%M}" if found_at is not None else ""
+    return f"({new_entry.number}/{new_entry.of_day} {when}{found})"
 
 
 def notification_text(result: CheckResult, today: date) -> str:
     """Text of the "open the GIF page?" dialog: the title of every new announcement, newest
-    first, with its counter for that day underneath."""
+    first, with its counter for that day and the time of the check that found it underneath."""
     lines = ["New information on the website of Główny Inspektorat Farmaceutyczny (GIF):", ""]
     for new_entry in result.new_entries[:MAX_LISTED]:
         title = new_entry.entry.title or "(no title)"
         if len(title) > MAX_TITLE_LENGTH:
             title = title[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
-        lines += [f"• {title}", f"   {day_counter(new_entry, today)}", ""]
+        lines += [f"• {title}", f"   {day_counter(new_entry, today, result.checked_at)}", ""]
     hidden = result.new_messages - MAX_LISTED
     if hidden > 0:
         lines += [f"… and {hidden} more.", ""]

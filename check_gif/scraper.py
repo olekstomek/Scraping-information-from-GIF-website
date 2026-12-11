@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 import requests
@@ -67,6 +67,8 @@ class CheckResult:
     # What the page shows now; becomes the new LastSeen once the result has been reported.
     # None only when the page has no announcement dated today or earlier.
     newest: LastSeen | None
+    # Local time when the page was downloaded, i.e. when these announcements were found.
+    checked_at: datetime | None = None
 
     @property
     def new_messages(self) -> int:
@@ -221,4 +223,5 @@ def check_for_new_messages(
     timeout: float | tuple[float, float] = TIMEOUT,
 ) -> CheckResult:
     content = fetch_page(url, session=session, timeout=timeout)
-    return summarize(extract_entries(content), today, seen)
+    checked_at = datetime.now()
+    return replace(summarize(extract_entries(content), today, seen), checked_at=checked_at)

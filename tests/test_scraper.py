@@ -202,6 +202,14 @@ class TestAgainstFakeGifServer:
             ("Ibuprofenum Testowe 200 mg, kapsułki", 1, 2),
         ]
 
+    def test_records_when_the_page_was_checked(self, fake_gif) -> None:
+        from datetime import datetime
+
+        before = datetime.now()
+        result = scraper.check_for_new_messages(TODAY, fake_gif.url("gif_decisions.html"))
+
+        assert before <= result.checked_at <= datetime.now()
+
     def test_no_new_messages_next_day_when_already_seen(self, fake_gif) -> None:
         tomorrow = date(2026, 12, 11)
 

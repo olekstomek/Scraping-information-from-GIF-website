@@ -6,6 +6,7 @@ Without a display they are skipped.
 
 import contextlib
 import gc
+import re
 import time
 from collections.abc import Callable, Iterator
 from datetime import date
@@ -128,8 +129,8 @@ def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, o
     assert dialogs.kinds() == ["askyesno"]
     assert opened_urls == [app.url]
     message = dialogs.messages[0]
-    assert "• Paracetamolum Testowe 500 mg, tabletki\n   (2/2 today)" in message
-    assert "• Ibuprofenum Testowe 200 mg, kapsułki\n   (1/2 today)" in message
+    assert re.search(r"• Paracetamolum Testowe 500 mg, tabletki\n   \(2/2 today, found at \d\d:\d\d\)", message)
+    assert re.search(r"• Ibuprofenum Testowe 200 mg, kapsułki\n   \(1/2 today, found at \d\d:\d\d\)", message)
     assert message.index("Paracetamolum") < message.index("Ibuprofenum")
 
 

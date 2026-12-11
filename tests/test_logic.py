@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from check_gif.logic import MAX_LISTED, Countdown, day_counter, notification_text, should_notify, status_text
 from check_gif.scraper import CheckResult, Entry, LastSeen, NewEntry
@@ -63,6 +63,11 @@ class TestDayCounter:
     def test_yesterday(self) -> None:
         assert day_counter(new("A", 1, 1, date(2026, 12, 9)), TODAY) == "(1/1 yesterday)"
 
+    def test_with_time_of_the_check(self) -> None:
+        found_at = datetime(2026, 12, 10, 18, 9, 42)
+
+        assert day_counter(new("A", 2, 3), TODAY, found_at) == "(2/3 today, found at 18:09)"
+
     def test_older_day(self) -> None:
         assert day_counter(new("A", 1, 2, date(2026, 12, 5)), TODAY) == "(1/2 on 2026-12-05)"
 
@@ -82,6 +87,14 @@ class TestNotificationText:
             "\n"
             "Open the GIF page with messages?"
         )
+
+    def test_every_entry_shows_when_the_check_found_it(self) -> None:
+        result = CheckResult(NEW.new_entries, NEW.newest, checked_at=datetime(2026, 12, 10, 7, 5))
+
+        text = notification_text(result, TODAY)
+
+        assert "• B\n   (2/2 today, found at 07:05)" in text
+        assert "• A\n   (1/2 today, found at 07:05)" in text
 
     def test_missing_title(self) -> None:
         assert "• (no title)\n   (1/1 today)" in notification_text(result_with(new("", 1, 1)), TODAY)
