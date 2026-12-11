@@ -101,6 +101,26 @@ class TestParseRegister:
 
         assert register.parse_register(content)[4].key == SLOW_MAG
 
+    @pytest.mark.parametrize(
+        "link",
+        [
+            f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{SLOW_MAG}?lang=pl",
+            f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{SLOW_MAG}/",
+            f"https://rdg.ezdrowie.gov.pl/Decision/Download?id={SLOW_MAG.lower()}",
+        ],
+    )
+    def test_key_is_the_guid_wherever_it_is_in_the_link(self, link: str) -> None:
+        url = f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{SLOW_MAG}".encode()
+        content = fixture("register.xml").replace(url, link.encode())
+
+        assert register.parse_register(content)[4].key == SLOW_MAG
+
+    def test_link_without_guid_is_the_key(self) -> None:
+        url = f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{SLOW_MAG}".encode()
+        content = fixture("register.xml").replace(url, b"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/71")
+
+        assert register.parse_register(content)[4].key == "https://rdg.ezdrowie.gov.pl/pobierz-decyzje/71"
+
     def test_entry_without_link_gets_a_key_from_its_content(self) -> None:
         content = b"""<Decyzje><Decyzja><DataDecyzji>2026-12-10</DataDecyzji><NumerDecyzji>1/WC/2026</NumerDecyzji>
             <Przyczyna><PrzyczynaNazwa>Wycofanie z obrotu</PrzyczynaNazwa>
@@ -183,11 +203,39 @@ class TestSummarize:
 
         assert keys(result) == [KROPLE_BAN]
 
-    def test_seen_is_what_the_register_holds_now(self) -> None:
-        """Keys of decisions removed from the register are forgotten, so the file does not grow forever."""
-        result = register.summarize([decision("A")], TODAY, Seen(frozenset({"OLD"})))
+    def test_seen_keeps_keys_no_longer_in_the_register(self) -> None:
+        result = register.summarize(self.decisions(), TODAY, Seen(ALL_KEYS | {"OLD"}))
 
-        assert result.seen == Seen(frozenset({"A"}))
+        assert result.seen == Seen(ALL_KEYS | {"OLD"})
+
+    def test_partial_register_does_not_make_its_missing_decisions_new_later(self) -> None:
+        """A download that misses entries, then the full file again: nothing is reported twice."""
+        decisions = self.decisions()
+        partial = register.summarize(decisions[-2:], TODAY, Seen(ALL_KEYS))
+
+        full = register.summarize(decisions, TODAY, partial.seen)
+
+        assert partial.new_decisions == ()
+        assert full.new_decisions == ()
+
+    def test_changed_keys_are_not_all_reported(self) -> None:
+        """E.g. a new link format: less than half of the register matches the stored keys, so
+        the check behaves like a first run instead of reporting years of decisions."""
+        content = fixture("register.xml").replace(b"/pobierz-decyzje/", b"/decyzja?id=")
+        old = Seen(frozenset(key.lower() + "-old" for key in ALL_KEYS))
+
+        result = register.summarize(register.parse_register(content), TODAY, old)
+
+        assert keys(result) == [SLOW_MAG, KROPLE_BAN, KROPLE_WITHDRAWAL]
+        assert result.seen == Seen(ALL_KEYS | old.keys)
+
+    def test_some_new_keys_are_reported_normally(self) -> None:
+        """Exactly half of the register unseen is still within the guard: all of it is reported."""
+        seen = Seen(frozenset({FLUCINAR, ESOTKALENO, LATE_ENTRY}))
+
+        result = register.summarize(self.decisions(), TODAY, seen)
+
+        assert keys(result) == [SLOW_MAG, KROPLE_BAN, KROPLE_WITHDRAWAL]
 
     def test_marker_of_the_html_version_is_migrated(self) -> None:
         """The old last_seen.json said: newest reported day = yesterday, 1 item that day."""
@@ -276,6 +324,25 @@ class TestAgainstFakeGifServer:
     def test_maintenance_page_raises(self, fake_gif) -> None:
         with pytest.raises(RegisterError):
             register.check_for_new_messages(TODAY, fake_gif.url("maintenance.html"))
+
+    def test_too_big_content_length_raises(self, fake_gif, monkeypatch) -> None:
+        monkeypatch.setattr(register, "MAX_DOWNLOAD_BYTES", 100)
+
+        with pytest.raises(RegisterError, match="larger than 100 bytes"):
+            register.fetch_register(fake_gif.url("register.xml"))
+
+    def test_too_big_body_without_content_length_raises(self, monkeypatch) -> None:
+        monkeypatch.setattr(register, "MAX_DOWNLOAD_BYTES", 100)
+
+        class Response:
+            headers: dict[str, str] = {}
+
+            def iter_content(self, chunk_size: int):
+                yield b"x" * 60
+                yield b"x" * 60
+
+        with pytest.raises(RegisterError, match="larger than 100 bytes"):
+            register._read_limited(Response(), "http://example.invalid/")
 
     def test_timeout_raises_register_error(self, fake_gif) -> None:
         with pytest.raises(RegisterError, match="Cannot download"):

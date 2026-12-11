@@ -29,6 +29,9 @@ Things learned from the real file (735 decisions, December 2026) that the code r
   ``LinkDoPobraniaDecyzji`` (a GUID) is unique, so it is the key of a decision.
 * The file is mostly, but not strictly, in date order: entries are sometimes added later with an
   earlier date. "New" is therefore "a key not seen before", not "a date after the last one seen".
+
+Keys already reported are never forgotten (see :func:`summarize`): a download that misses some
+entries must not make them "new" again when they come back.
 """
 
 from __future__ import annotations
@@ -54,10 +57,15 @@ PAGE_URL = os.environ.get("CHECK_GIF_PAGE_URL", DEFAULT_PAGE_URL)
 
 # (connect timeout, read timeout) in seconds. Without it requests may wait forever.
 TIMEOUT = (5, 30)
+# The real file is about 1 MB; anything far bigger is not the register and is not read into memory.
+MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 USER_AGENT = "Check_GIF (+https://github.com/olekstomek/Scraping-information-from-GIF-website)"
 DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d")
-# The last part of LinkDoPobraniaDecyzji, e.g. .../pobierz-decyzje/EF4BFBD7-B5CD-45AD-871C-54B7291A83CA
-_LINK_ID = re.compile(r"/([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})/?$")
+# The GUID in LinkDoPobraniaDecyzji, e.g. .../pobierz-decyzje/EF4BFBD7-B5CD-45AD-871C-54B7291A83CA.
+# Searched anywhere in the link, so a query string or another path layout does not change the key.
+_LINK_ID = re.compile(
+    r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})(?![0-9A-Fa-f])"
+)
 
 # The file comes from the internet: no DTD loading, no entity expansion (XXE, "billion laughs"), no network.
 # Documents with a DOCTYPE are rejected altogether (see parse_register), as defusedxml does.
@@ -203,19 +211,35 @@ def fetch_register(
     http = session or requests.Session()
     headers = {"User-Agent": USER_AGENT} | (validators.headers() if validators else {})
     try:
-        response = http.get(url, timeout=timeout, headers=headers)
-        if response.status_code == requests.codes.not_modified:
-            if validators is None:
-                raise RegisterError(f"Cannot download {url}: unexpected HTTP 304 Not Modified")
-            return Download(None, validators)
-        response.raise_for_status()
+        with http.get(url, timeout=timeout, headers=headers, stream=True) as response:
+            if response.status_code == requests.codes.not_modified:
+                if validators is None:
+                    raise RegisterError(f"Cannot download {url}: unexpected HTTP 304 Not Modified")
+                return Download(None, validators)
+            response.raise_for_status()
+            content = _read_limited(response, url)
+            fresh = Validators(response.headers.get("ETag"), response.headers.get("Last-Modified"))
     except requests.RequestException as exc:
         raise RegisterError(f"Cannot download {url}: {exc}") from exc
     finally:
         if session is None:
             http.close()
-    fresh = Validators(response.headers.get("ETag"), response.headers.get("Last-Modified"))
-    return Download(response.content, fresh)
+    return Download(content, fresh)
+
+
+def _read_limited(response: requests.Response, url: str) -> bytes:
+    too_big = RegisterError(f"Cannot download {url}: the file is larger than {MAX_DOWNLOAD_BYTES} bytes")
+    length = response.headers.get("Content-Length", "")
+    if length.isdigit() and int(length) > MAX_DOWNLOAD_BYTES:
+        raise too_big
+    chunks = []
+    size = 0
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        size += len(chunk)
+        if size > MAX_DOWNLOAD_BYTES:
+            raise too_big
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def parse_date(text: str) -> date | None:
@@ -298,6 +322,9 @@ def _decision(element: etree._Element) -> Decision | None:
     match = _LINK_ID.search(link)
     if match:
         key = match.group(1).upper()
+    elif link:
+        # A link without a GUID (never seen in the real file) still identifies the entry.
+        key = link
     else:
         # No link (never seen in the real file): fall back on what identifies the entry best.
         key = "|".join(
@@ -317,10 +344,29 @@ def summarize(decisions: Iterable[Decision], today: date, seen: Seen | LastSeen 
     * ``LastSeen`` (marker of a version that read the HTML page): everything dated after its
       date is new, plus the decisions of that day beyond its count.
 
+    The new marker holds the keys of ``seen`` plus those of the register now: keys are never
+    dropped, so a download that misses some entries (a partial export) does not make them
+    "new" again later. The register grows by about 100 decisions a year, i.e. ~4 KB of keys.
+
+    If less than half of the register matches a non-empty ``seen``, the keys must have changed
+    (e.g. a new link format), not the register: reporting all of it would flood the dialog
+    with years of decisions, so it is treated like a first run (only today's decisions are new).
+
     Each new decision gets its number within its day (1 = first in the file that day) and
     that day's total, e.g. 2 of 2.
     """
     decisions = list(decisions)
+    current = frozenset(d.key for d in decisions)
+    known = seen.keys if isinstance(seen, Seen) else frozenset()
+    if known and 2 * len(current & known) < len(current):
+        log.warning(
+            "Only %d of %d decisions in the register match the %d stored keys - did the export format "
+            "change? Reporting only the decisions dated today.",
+            len(current & known),
+            len(current),
+            len(known),
+        )
+        seen = None
     per_day: dict[date, list[Decision]] = {}
     for decision in decisions:
         per_day.setdefault(decision.issued, []).append(decision)
@@ -339,7 +385,7 @@ def summarize(decisions: Iterable[Decision], today: date, seen: Seen | LastSeen 
     new.sort(key=lambda n: (n.decision.issued, n.number), reverse=True)
     return CheckResult(
         new_decisions=tuple(new),
-        seen=Seen(frozenset(d.key for d in decisions)),
+        seen=Seen(known | current),
         today=today,
     )
 

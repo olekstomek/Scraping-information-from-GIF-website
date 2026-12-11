@@ -4,8 +4,8 @@ Stored as JSON next to the settings file (``last_seen.json``)::
 
     {"version": 2, "seen": ["0476A61D-C72D-4875-89A6-543C51A82B34", ...]}
 
-``seen`` holds the keys (see ``register.Decision.key``) of every decision that was in the
-register at the last check, about 30 KB for the whole register.
+``seen`` holds the keys (see ``register.Decision.key``) of every decision seen so far, also
+of those no longer in the register: about 30 KB for the whole register, plus ~4 KB a year.
 
 Version 1 (``{"version": 1, "latest_date": "2026-12-10", "count": 2}``) was written while the
 app read the HTML page. It is still read, as a ``LastSeen``, so the first check after the update

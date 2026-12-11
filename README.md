@@ -25,12 +25,14 @@ In the main window:
 - if you see "Check failed" the register could not be downloaded or is not the expected XML file (details are shown after a manual check),
 - if you see "N new messages on GIF website!" this means that new decisions have been found, the program will also suggest opening the register page (https://rdg.ezdrowie.gov.pl/) in the default operating system browser.
 
-"New" means "not reported to you yet". Every decision in the register has a unique id (the one in its "download decision" link; the decision number itself is not unique, GIF sometimes publishes one decision as two entries with the same number). The program remembers the ids of all decisions it has already seen in the file `last_seen.json` (about 30 KB), so:
+"New" means "not reported to you yet". Every decision in the register has a unique id (the one in its "download decision" link; the decision number itself is not unique, GIF sometimes publishes one decision as two entries with the same number). The program remembers the ids of all decisions it has already seen in the file `last_seen.json` (about 30 KB, growing by a few KB a year; ids are never forgotten, so a decision that briefly disappears from the file is not reported again when it comes back), so:
 - decisions published while your computer was off (e.g. over the weekend) are reported at the next start,
 - a decision published later the same day (e.g. a third one at 14:00 after two at 9:00) is reported too, and so is one added to the register later with an earlier date,
 - the dialog is shown once for each new decision, both during automatic and manual checks, and it does not come back every few minutes for the same ones. After it has been shown, the main window says "No new messages" again until something newer is published.
 
-On the very first run (no `last_seen.json` yet) the decisions dated today count as new. A `last_seen.json` left by version 2.1 (which read the HTML page and stored the newest date and a count) is migrated: the first check reports what is newer than it, and the file is then saved in the new format.
+On the very first run (no `last_seen.json` yet) the decisions dated today count as new. A `last_seen.json` left by version 2.1 (which read the HTML page and stored the newest date and a count) is migrated: the first check reports what is newer than it, and the file is then saved in the new format. That marker counted the rows of the HTML page, which may not match the entries of the XML file one to one (a decision published as two entries), so on that first check one decision of the last reported day may be reported again or skipped.
+
+If GIF ever changes the links so that less than half of the register matches the remembered ids, the program does not report the whole register: it logs a warning, treats that check like the first run (only decisions dated today are new) and remembers the new ids.
 
 The register file (about 1 MB) is downloaded with the `If-None-Match` / `If-Modified-Since` headers of the previous download, so if the server supports them and nothing changed, it answers "304 Not Modified" and nothing is downloaded again.
 
