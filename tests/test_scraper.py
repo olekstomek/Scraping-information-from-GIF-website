@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from check_gif import scraper
-from check_gif.scraper import CheckResult, ScrapeError
+from check_gif.scraper import CheckResult, LastSeen, ScrapeError
 from tests.conftest import TODAY
 from tests.fake_gif_server import FIXTURES, render
 
@@ -21,6 +21,11 @@ def fixture_html(name: str, today: date = TODAY) -> str:
         ("10.12.2026 14:03", date(2026, 12, 10)),
         ("10-12-2026", date(2026, 12, 10)),
         ("2026.12.10", date(2026, 12, 10)),
+        ("2026-12-10T14:03", date(2026, 12, 10)),
+        ("2026-12-10T14:03:00+01:00", date(2026, 12, 10)),
+        ("10.12.2026 r.", date(2026, 12, 10)),
+        ("10.12.2026r.", date(2026, 12, 10)),
+        ("T", None),
         ("", None),
         ("wczoraj", None),
         ("2026-13-45", None),
@@ -69,16 +74,57 @@ class TestExtractPublicationDates:
             scraper.extract_publication_dates(content)
 
 
-def test_summarize_counts_messages_from_today() -> None:
-    result = scraper.summarize([TODAY, TODAY, date(2026, 12, 9)], TODAY)
-
-    assert result == CheckResult(new_messages=2, latest_date=TODAY)
+YESTERDAY = date(2026, 12, 9)
 
 
-def test_summarize_without_messages_today() -> None:
-    result = scraper.summarize([date(2026, 12, 9), date(2026, 11, 30)], TODAY)
+class TestSummarize:
+    def test_first_run_counts_messages_from_today(self) -> None:
+        result = scraper.summarize([TODAY, TODAY, YESTERDAY], TODAY)
 
-    assert result == CheckResult(new_messages=0, latest_date=date(2026, 12, 9))
+        assert result == CheckResult(new_messages=2, newest=LastSeen(TODAY, 2))
+
+    def test_first_run_without_messages_today(self) -> None:
+        result = scraper.summarize([YESTERDAY, date(2026, 11, 30)], TODAY)
+
+        assert result == CheckResult(new_messages=0, newest=LastSeen(YESTERDAY, 1))
+
+    def test_already_seen_messages_are_not_new(self) -> None:
+        result = scraper.summarize([TODAY, TODAY, YESTERDAY], TODAY, LastSeen(TODAY, 2))
+
+        assert result.new_messages == 0
+
+    def test_message_added_later_the_same_day_is_new(self) -> None:
+        # Two were reported at 9:00, a third one appeared at 14:00.
+        result = scraper.summarize([TODAY, TODAY, TODAY, YESTERDAY], TODAY, LastSeen(TODAY, 2))
+
+        assert result == CheckResult(new_messages=1, newest=LastSeen(TODAY, 3))
+
+    def test_messages_published_while_the_computer_was_off_are_new(self) -> None:
+        # Last seen on Friday; on Monday the Friday-evening and weekend announcements count too.
+        friday, saturday, monday = date(2026, 12, 4), date(2026, 12, 5), date(2026, 12, 7)
+        page = [monday, saturday, friday, friday, date(2026, 12, 3)]
+
+        result = scraper.summarize(page, monday, LastSeen(friday, 1))
+
+        assert result == CheckResult(new_messages=3, newest=LastSeen(monday, 1))
+
+    def test_removed_message_does_not_hide_a_new_one(self) -> None:
+        # Of the 2 seen on the 10th one was removed, so the page shows 1; then one is added.
+        assert scraper.summarize([TODAY, YESTERDAY], TODAY, LastSeen(TODAY, 2)).new_messages == 0
+        assert scraper.summarize([TODAY, TODAY, YESTERDAY], TODAY, LastSeen(TODAY, 1)).new_messages == 1
+
+    def test_future_dates_are_ignored_until_their_day(self) -> None:
+        typo = date(2027, 1, 10)
+
+        result = scraper.summarize([typo, TODAY, YESTERDAY], TODAY, LastSeen(YESTERDAY, 1))
+
+        assert result == CheckResult(new_messages=1, newest=LastSeen(TODAY, 1))
+        assert scraper.summarize([typo], typo, LastSeen(TODAY, 1)).new_messages == 1
+
+    def test_only_future_dates_keep_the_previous_marker(self) -> None:
+        seen = LastSeen(YESTERDAY, 1)
+
+        assert scraper.summarize([date(2027, 1, 1)], TODAY, seen) == CheckResult(0, seen)
 
 
 class TestAgainstFakeGifServer:
@@ -87,15 +133,14 @@ class TestAgainstFakeGifServer:
     def test_new_messages_today(self, fake_gif) -> None:
         result = scraper.check_for_new_messages(TODAY, fake_gif.url("gif_decisions.html"))
 
-        assert result == CheckResult(new_messages=2, latest_date=TODAY)
+        assert result == CheckResult(new_messages=2, newest=LastSeen(TODAY, 2))
 
-    def test_no_new_messages_next_day(self, fake_gif) -> None:
+    def test_no_new_messages_next_day_when_already_seen(self, fake_gif) -> None:
         tomorrow = date(2026, 12, 11)
 
-        result = scraper.check_for_new_messages(tomorrow, fake_gif.url("gif_decisions.html"))
+        result = scraper.check_for_new_messages(tomorrow, fake_gif.url("gif_decisions.html"), LastSeen(TODAY, 2))
 
-        assert result.new_messages == 0
-        assert result.latest_date == TODAY
+        assert result == CheckResult(new_messages=0, newest=LastSeen(TODAY, 2))
 
     def test_sends_user_agent(self, fake_gif, monkeypatch) -> None:
         import requests

@@ -18,17 +18,43 @@ def fake_gif() -> Iterator[FakeGifServer]:
     server.server_close()
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
 @pytest.fixture(autouse=True)
 def no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail loudly if any test tries to reach a host other than the local fake server."""
+    """Fail loudly if any test tries to reach a host other than the local fake server.
+
+    Both the DNS lookup and the connection are blocked: guarding ``connect`` alone
+    would still let a test send a DNS query for e.g. rdg.rejestrymedyczne.csioz.gov.pl.
+    Proxy variables are removed too: with HTTPS_PROXY set, requests connects to the
+    proxy (which may be on localhost) and the proxy would reach the real site.
+    """
     import socket
 
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+
     real_connect = socket.socket.connect
+    real_getaddrinfo = socket.getaddrinfo
 
     def guarded_connect(self: socket.socket, address: object) -> object:
         host = address[0] if isinstance(address, tuple) else address
-        if host not in {"127.0.0.1", "localhost", "::1"}:
+        if host not in LOCAL_HOSTS:
             raise RuntimeError(f"Network access to {host!r} is not allowed in tests")
         return real_connect(self, address)
 
+    def guarded_getaddrinfo(host: object, *args: object, **kwargs: object) -> object:
+        name = host.decode() if isinstance(host, bytes) else host
+        if name not in LOCAL_HOSTS:
+            raise RuntimeError(f"DNS lookup of {name!r} is not allowed in tests")
+        return real_getaddrinfo(host, *args, **kwargs)
+
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+
+@pytest.fixture(autouse=True)
+def isolated_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """No test may read or write the real user's settings."""
+    monkeypatch.setenv("CHECK_GIF_CONFIG_DIR", str(tmp_path_factory.mktemp("config")))

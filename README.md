@@ -3,7 +3,7 @@ The program checks messages on the GIF website (Main Pharmaceutical Inspectorate
 
 You can simple run app via e.g. double click). Download it from [releases](https://github.com/olekstomek/Scraping-information-from-GIF-website/releases) 
 
-Program written in Python (3.15+) using tkinter. To run it from source:
+Program written in Python (3.14+) using tkinter. To run it from source:
 
 ```bash
 python -m venv .venv
@@ -22,7 +22,14 @@ Old page: https://archiwum.gif.gov.pl/pl/decyzje-i-komunikaty/decyzje/decyzje
 In the main window:
 - if you see the message "No new messages" it means that currently no new information was found on the site,
 - if you see "Check failed" the page could not be downloaded or its layout changed (details are shown after a manual check),
-- if you see "N new messages on GIF website!" this means that new information has been found on the page, the program will also suggest opening a web page containing detailed information in the default operating system browser. During automatic checking the dialog is shown at most once a day, because displaying it after each automatic check would be cumbersome. The message will always appear when checking manually.
+- if you see "N new messages on GIF website!" this means that new information has been found on the page, the program will also suggest opening a web page containing detailed information in the default operating system browser.
+
+"New" means "not reported to you yet". The program remembers the newest announcement it has already reported (its date and how many announcements had that date) in the file `last_seen.json`, so:
+- announcements published while your computer was off (e.g. over the weekend) are reported at the next start,
+- an announcement published later the same day (e.g. a third one at 14:00 after two at 9:00) is reported too,
+- the dialog is shown once for each new announcement, both during automatic and manual checks, and it does not come back every few minutes for the same ones. After it has been shown, the main window says "No new messages" again until something newer is published.
+
+On the very first run (no `last_seen.json` yet) the announcements dated today count as new.
 
 In the program window you can also see when the last message check took place (applies to manual as well as automatic). You can perform a manual check by clicking the "Check new communicates" button. At the bottom of the window you can see the countdown to be automatically checked in seconds and also in minutes. If you turn off automatic checking, a message will appear in the program window: "Automatic checking disabled" (the time will count down in the background but no automatic checking will be performed). Saving the settings does not reset the countdown of the current time (even if a new time value has been set) - the new time will be counted down after checking the information automatically or after checking the information manually.
 
@@ -32,7 +39,21 @@ In the settings you can:
 - you can set whether after the manual check (by clicking the "Check new communicates" button) the countdown to the next automatic check is to reset or whether the countdown should continue,
 - you can set whether the program should ask you before closing the program (option to avoid accidental closing of the program)
 
-The program saves the settings in a text file. If the file does not exist, the program will automatically create a file with default settings (Automatic checking: Yes, Frequency of checking: 600 seconds, After checking manually: New time, Confirm exit from application: Yes). You can always choose the button in the settings that will restore the default settings (the same values as above, they are applied after clicking "Save settings"). If you enter a value other than the number in the check frequency field (e.g. text string), the program will automatically take the value of 300 seconds. If you set the check time above 3600 seconds, the value 3600 will be set, the same if the time is set below 300 seconds - then the value will be set to a minimum value of 300 seconds. If it turns out that the settings file is corrupted (e.g. some parameters are missing), the program replaces it with the default settings. The settings file is stored next to the program (`.exe` or `script.py`), not in the current working directory. If the app is installed with `pip install .` and started with the `check-gif` command, the settings go to the user's config directory instead (`%APPDATA%\check_gif\settings` on Windows, `~/.config/check_gif/settings` elsewhere).
+The program saves the settings in the file `settings.json` in your user config directory: `%APPDATA%\Check_GIF` on Windows, `~/.config/Check_GIF` on Linux (or `$XDG_CONFIG_HOME/Check_GIF`), `~/Library/Application Support/Check_GIF` on macOS. `last_seen.json` is kept in the same directory. Both files are written atomically (to a temporary file first, then swapped in), so a crash or power loss while saving never leaves a half-written file. If the file does not exist, the program will automatically create a file with default settings (Automatic checking: Yes, Frequency of checking: 600 seconds, After checking manually: New time, Confirm exit from application: Yes). You can always choose the button in the settings that will restore the default settings (the same values as above, they are applied after clicking "Save settings"). If you enter a value other than a whole number in the check frequency field (e.g. a text string), the program will warn you and take the value of 300 seconds. If you set the check time above 3600 seconds, the value 3600 will be set, the same if the time is set below 300 seconds - then the value will be set to a minimum value of 300 seconds. If it turns out that the settings file is corrupted (e.g. invalid JSON or a value of the wrong type), the program replaces it with the default settings; a missing single option just takes its default value.
+
+The file has a `version` field, so future versions of the program can migrate it. Settings from versions before 2.1 (a four-line text file `settings` next to the `.exe` or `script.py`, or in `~/.config/check_gif/` / `%APPDATA%\check_gif\` after `pip install`) are migrated automatically on the first start; the old file is left untouched and can be deleted.
+
+Example `settings.json`:
+
+```json
+{
+  "version": 1,
+  "automatic_checking": true,
+  "interval_seconds": 600,
+  "reset_timer_after_manual_check": true,
+  "confirm_exit": true
+}
+```
 
 ![GIF](https://user-images.githubusercontent.com/26818304/63369461-4b6a5200-c380-11e9-8b4b-33b9a295f91e.png)
 
@@ -44,21 +65,30 @@ python -m pytest          # GUI tests are skipped without a display; on headless
 ruff check . && ruff format --check .
 ```
 
+`CHECK_GIF_CONFIG_DIR` points the app at another config directory, so a test run does not change your real settings.
+The tests always use a temporary one.
+
 The tests never touch the real GIF website. `tests/fake_gif_server.py` serves the HTML pages from
 `tests/fixtures/` (a table imitating the GIF decision register, plus broken layouts and HTTP errors)
-on `127.0.0.1`, and any other network connection fails the test.
+on `127.0.0.1`, and any other network connection or DNS lookup fails the test (proxy variables are ignored as well).
+
+Dependencies: `pyproject.toml` declares compatible ranges, `requirements*.txt` pin the exact tested versions, and
+`tests/test_dependencies.py` fails if the two drift apart. Dependabot (`.github/dependabot.yml`) proposes updates weekly.
 
 You can also run the application against the test page by hand:
 
 ```bash
 python -m tests.fake_gif_server --port 8000
-CHECK_GIF_URL=http://127.0.0.1:8000/gif_decisions.html python script.py   # Windows: set CHECK_GIF_URL=... first
+CHECK_GIF_URL=http://127.0.0.1:8000/gif_decisions.html CHECK_GIF_CONFIG_DIR=/tmp/check_gif python script.py   # Windows: set both variables first
 ```
 
 Code layout:
 
 - `check_gif/scraper.py` - downloading the page and reading dates from the table (no GUI),
-- `check_gif/settings.py` - reading, validating and saving the settings file,
+- `check_gif/settings.py` - reading, validating, migrating and saving the settings file,
+- `check_gif/state.py` - the "last seen announcement" file,
+- `check_gif/paths.py` - where the files live (`platformdirs`),
+- `check_gif/storage.py` - atomic file writes,
 - `check_gif/logic.py` - countdown and "when to show the dialog" rules,
 - `check_gif/app.py` - the tkinter window; `script.py` is the entry point.
 - `check_gif/resources/` - icons (package data). When building an executable with PyInstaller, bundle them with

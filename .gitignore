@@ -103,5 +103,5 @@ venv.bak/
 # mypy
 .mypy_cache/
 
-# Check_GIF user settings (created on first run)
+# Check_GIF user settings of versions before 2.1 (now kept in the user's config directory)
 /settings

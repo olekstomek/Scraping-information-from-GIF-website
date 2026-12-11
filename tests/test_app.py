@@ -8,15 +8,20 @@ import contextlib
 import gc
 import time
 from collections.abc import Callable, Iterator
+from datetime import date
 from pathlib import Path
 
 import pytest
+
+from tests.conftest import TODAY
 
 tk = pytest.importorskip("tkinter")
 
 from check_gif import app as app_module  # noqa: E402
 from check_gif.app import CheckGifApp  # noqa: E402
+from check_gif.scraper import LastSeen  # noqa: E402
 from check_gif.settings import Settings, load_settings, save_settings  # noqa: E402
+from check_gif.state import load_last_seen, save_last_seen  # noqa: E402
 
 
 class Dialogs:
@@ -71,8 +76,6 @@ def root() -> Iterator[tk.Tk]:
 @pytest.fixture
 def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[..., CheckGifApp]:
     # The app asks for date.today(); pin it to the date used by the fake server.
-    from tests.conftest import TODAY
-
     class FixedDate(app_module.date):
         @classmethod
         def today(cls):
@@ -80,10 +83,14 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
 
     monkeypatch.setattr(app_module, "date", FixedDate)
 
-    def factory(page: str = "gif_decisions.html", settings: Settings | None = None) -> CheckGifApp:
-        settings_file = tmp_path / "settings"
+    def factory(
+        page: str = "gif_decisions.html", settings: Settings | None = None, last_seen: LastSeen | None = None
+    ) -> CheckGifApp:
+        settings_file = tmp_path / "settings.json"
         if settings is not None:
             save_settings(settings_file, settings)
+        if last_seen is not None:
+            save_last_seen(tmp_path / "last_seen.json", last_seen)
         return CheckGifApp(root, settings_file, url=fake_gif.url(page))
 
     return factory
@@ -113,17 +120,36 @@ def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, o
     assert opened_urls == [app.url]
 
 
-def test_automatic_check_asks_only_once_a_day_but_manual_check_always(make_app, dialogs) -> None:
+def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -> None:
     app = make_app()
     wait_for_check(app)
+    assert load_last_seen(tmp_path / "last_seen.json") == LastSeen(TODAY, 2)
 
     app.start_check(manual=False)
     pump_until(app.root, lambda: app._pending is None)
-    assert dialogs.kinds() == ["askyesno"]
-
     app.manual_check()
     pump_until(app.root, lambda: app._pending is None)
-    assert dialogs.kinds() == ["askyesno", "askyesno"]
+
+    assert dialogs.kinds() == ["askyesno"]
+    assert app.status_label.cget("text") == "No new messages"
+
+
+def test_seen_messages_are_remembered_after_restart(make_app, dialogs, root) -> None:
+    make_app(last_seen=LastSeen(TODAY, 2))
+    app = make_app()  # what a restart of the program reads from disk
+    wait_for_check(app)
+
+    assert dialogs.kinds() == []
+    assert app.status_label.cget("text") == "No new messages"
+
+
+def test_messages_published_since_last_seen_are_reported(make_app, dialogs) -> None:
+    # The page has 2 from today and 1 from yesterday; the user last saw yesterday's one.
+    app = make_app(last_seen=LastSeen(date(2026, 12, 9), 1))
+    wait_for_check(app)
+
+    assert app.status_label.cget("text") == "2 new messages on GIF website!"
+    assert dialogs.kinds() == ["askyesno"]
 
 
 def test_failed_automatic_check_shows_status_without_dialog(make_app, dialogs) -> None:
@@ -197,7 +223,7 @@ def test_settings_window_saves_and_applies_values(make_app, dialogs, tmp_path) -
     expected = Settings(automatic_checking=False, interval_seconds=3600, confirm_exit=False)
     assert app.settings == expected
     assert app.countdown.interval == 3600
-    assert load_settings(tmp_path / "settings") == expected
+    assert load_settings(tmp_path / "settings.json") == expected
     assert dialogs.kinds()[-1] == "showinfo"
 
 
@@ -211,6 +237,37 @@ def test_settings_window_warns_about_text_interval(make_app, dialogs) -> None:
 
     assert app.settings.interval_seconds == 300
     assert dialogs.kinds()[-2:] == ["showwarning", "showinfo"]
+
+
+def test_failed_save_keeps_old_settings_in_memory(make_app, dialogs, monkeypatch) -> None:
+    app = make_app(settings=Settings(interval_seconds=600))
+    wait_for_check(app)
+
+    def failing_save(*_: object) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(app_module, "save_settings", failing_save)
+    app.open_settings()
+    app.settings_window.interval.set("1200")
+    app.settings_window.save()
+
+    assert app.settings.interval_seconds == 600
+    assert app.countdown.interval == 600
+    assert dialogs.kinds()[-1] == "showerror"
+    assert app.settings_window.window.winfo_exists()
+
+
+@pytest.mark.parametrize(("typed", "warned"), [("+900", False), ("1_000", True), ("²", True)])
+def test_settings_window_and_file_agree_on_what_a_number_is(make_app, dialogs, typed, warned) -> None:
+    app = make_app()
+    wait_for_check(app)
+
+    app.open_settings()
+    app.settings_window.interval.set(typed)
+    app.settings_window.save()
+
+    assert ("showwarning" in dialogs.kinds()) is warned
+    assert app.settings.interval_seconds == (300 if warned else 900)
 
 
 def test_only_one_settings_window(make_app) -> None:

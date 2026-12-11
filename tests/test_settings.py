@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -6,9 +7,11 @@ from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
     MAX_INTERVAL_SECONDS,
     MIN_INTERVAL_SECONDS,
+    SCHEMA_VERSION,
     Settings,
     clamp_interval,
     load_settings,
+    parse_interval,
     save_settings,
 )
 
@@ -16,20 +19,28 @@ from check_gif.settings import (
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        (600, 600),
-        ("900", 900),
-        (" 450 ", 450),
-        (10, MIN_INTERVAL_SECONDS),
-        (-5, MIN_INTERVAL_SECONDS),
-        (99999, MAX_INTERVAL_SECONDS),
-        ("abc", MIN_INTERVAL_SECONDS),
-        ("", MIN_INTERVAL_SECONDS),
-        (None, MIN_INTERVAL_SECONDS),
-        ("12.5", MIN_INTERVAL_SECONDS),
+        (600, (600, True)),
+        ("900", (900, True)),
+        (" 450 ", (450, True)),
+        ("+500", (500, True)),
+        (10, (MIN_INTERVAL_SECONDS, True)),
+        (-5, (MIN_INTERVAL_SECONDS, True)),
+        ("-5", (MIN_INTERVAL_SECONDS, True)),
+        (99999, (MAX_INTERVAL_SECONDS, True)),
+        ("abc", (MIN_INTERVAL_SECONDS, False)),
+        ("", (MIN_INTERVAL_SECONDS, False)),
+        (None, (MIN_INTERVAL_SECONDS, False)),
+        (True, (MIN_INTERVAL_SECONDS, False)),
+        ("12.5", (MIN_INTERVAL_SECONDS, False)),
+        # int() accepts these, str.isdigit() does not (or the other way round); both used to disagree.
+        ("1_000", (MIN_INTERVAL_SECONDS, False)),
+        ("²", (MIN_INTERVAL_SECONDS, False)),
+        ("１２００", (MIN_INTERVAL_SECONDS, False)),
     ],
 )
-def test_clamp_interval(value: object, expected: int) -> None:
-    assert clamp_interval(value) == expected
+def test_parse_interval(value: object, expected: tuple[int, bool]) -> None:
+    assert parse_interval(value) == expected
+    assert clamp_interval(value) == expected[0]
 
 
 def test_defaults_match_readme() -> None:
@@ -37,51 +48,115 @@ def test_defaults_match_readme() -> None:
     assert DEFAULT_INTERVAL_SECONDS == 600
 
 
-def test_round_trip(tmp_path: Path) -> None:
-    path = tmp_path / "settings"
+def test_round_trip_is_versioned_json(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
     settings = Settings(
         automatic_checking=False, interval_seconds=1200, reset_timer_after_manual_check=False, confirm_exit=True
     )
 
     save_settings(path, settings)
 
-    assert path.read_text() == "0\n1200\n0\n1"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "version": SCHEMA_VERSION,
+        "automatic_checking": False,
+        "interval_seconds": 1200,
+        "reset_timer_after_manual_check": False,
+        "confirm_exit": True,
+    }
     assert load_settings(path) == settings
 
 
-def test_reads_file_written_by_old_version(tmp_path: Path) -> None:
-    path = tmp_path / "settings"
-    path.write_text("1\n300\n1\n1")
+def test_missing_fields_take_defaults_and_unknown_keys_are_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"version": 1, "interval_seconds": 900, "theme": "dark"}', encoding="utf-8")
 
-    assert load_settings(path) == Settings(True, 300, True, True)
+    assert load_settings(path) == Settings(interval_seconds=900)
 
 
 def test_out_of_range_interval_in_file_is_clamped(tmp_path: Path) -> None:
-    path = tmp_path / "settings"
-    path.write_text("1\n5\n1\n1")
+    path = tmp_path / "settings.json"
+    path.write_text('{"version": 1, "interval_seconds": 5}', encoding="utf-8")
 
     assert load_settings(path).interval_seconds == MIN_INTERVAL_SECONDS
 
 
 def test_missing_file_is_created_with_defaults(tmp_path: Path) -> None:
-    path = tmp_path / "settings"
+    path = tmp_path / "settings.json"
 
     assert load_settings(path) == Settings()
-    assert path.read_text() == "1\n600\n1\n1"
+    assert path.read_text(encoding="utf-8") == Settings().to_json()
 
 
-@pytest.mark.parametrize("content", ["", "1\n600", "x\n600\n1\n1", "1\nabc\n1\n1", "2\n600\n1\n1"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "1\n600\n1\n1",
+        "[]",
+        '{"automatic_checking": true}',
+        '{"version": 0}',
+        '{"version": "1"}',
+        '{"version": 1, "automatic_checking": 1}',
+        '{"version": 1, "interval_seconds": "600"}',
+        '{"version": 1, "interval_seconds": true}',
+        '{"version": 1, "confirm_exit": null}',
+    ],
+)
 def test_corrupted_file_is_replaced_with_defaults(tmp_path: Path, content: str) -> None:
     # Previously the app deleted the file and restarted itself with os.execv.
-    path = tmp_path / "settings"
-    path.write_text(content)
+    path = tmp_path / "settings.json"
+    path.write_text(content, encoding="utf-8")
 
     assert load_settings(path) == Settings()
-    assert path.read_text() == Settings().to_text()
+    assert path.read_text(encoding="utf-8") == Settings().to_json()
+
+
+def test_file_from_newer_version_is_not_overwritten(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    newer = '{"version": 99, "automatic_checking": false}'
+    path.write_text(newer, encoding="utf-8")
+
+    assert load_settings(path) == Settings()
+    assert path.read_text(encoding="utf-8") == newer
+
+
+class TestLegacyMigration:
+    def test_old_text_file_is_migrated_to_json_and_left_in_place(self, tmp_path: Path) -> None:
+        legacy = tmp_path / "old" / "settings"
+        legacy.parent.mkdir()
+        legacy.write_text("0\n1200\n0\n1")
+        path = tmp_path / "config" / "settings.json"
+
+        settings = load_settings(path, [tmp_path / "missing", legacy])
+
+        assert settings == Settings(False, 1200, False, True)
+        assert load_settings(path) == settings
+        assert legacy.read_text() == "0\n1200\n0\n1"
+
+    def test_existing_json_wins_over_old_file(self, tmp_path: Path) -> None:
+        legacy = tmp_path / "settings"
+        legacy.write_text("0\n1200\n0\n1")
+        path = tmp_path / "settings.json"
+        save_settings(path, Settings(interval_seconds=900))
+
+        assert load_settings(path, [legacy]) == Settings(interval_seconds=900)
+
+    @pytest.mark.parametrize("content", ["", "1\n600", "x\n600\n1\n1", "1\nabc\n1\n1", "2\n600\n1\n1"])
+    def test_corrupted_old_file_gives_defaults(self, tmp_path: Path, content: str) -> None:
+        legacy = tmp_path / "settings"
+        legacy.write_text(content)
+
+        assert load_settings(tmp_path / "settings.json", [legacy]) == Settings()
+
+    def test_old_interval_is_clamped(self, tmp_path: Path) -> None:
+        legacy = tmp_path / "settings"
+        legacy.write_text("1\n5\n1\n1")
+
+        assert load_settings(tmp_path / "settings.json", [legacy]).interval_seconds == MIN_INTERVAL_SECONDS
 
 
 def test_missing_directory_is_created(tmp_path: Path) -> None:
-    path = tmp_path / "config" / "check_gif" / "settings"
+    path = tmp_path / "config" / "Check_GIF" / "settings.json"
 
     save_settings(path, Settings())
 
@@ -91,6 +166,6 @@ def test_missing_directory_is_created(tmp_path: Path) -> None:
 def test_unwritable_location_still_returns_defaults(tmp_path: Path) -> None:
     not_a_directory = tmp_path / "file"
     not_a_directory.write_text("")
-    path = not_a_directory / "settings"
+    path = not_a_directory / "settings.json"
 
     assert load_settings(path) == Settings()

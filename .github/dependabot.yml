@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # requirements*.txt (exact pins) and pyproject.toml (ranges) are updated in one PR per package.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev-tools:
+        patterns: ["pytest", "ruff"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
