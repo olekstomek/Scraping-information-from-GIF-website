@@ -91,14 +91,17 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
     monkeypatch.setattr(app_module, "date", FixedDate)
 
     def factory(
-        page: str = "gif_decisions.html", settings: Settings | None = None, last_seen: LastSeen | None = None
+        page: str = "gif_decisions.html",
+        settings: Settings | None = None,
+        last_seen: LastSeen | None = None,
+        system_autostart: object = None,
     ) -> CheckGifApp:
         settings_file = tmp_path / "settings.json"
         if settings is not None:
             save_settings(settings_file, settings)
         if last_seen is not None:
             save_last_seen(tmp_path / "last_seen.json", last_seen)
-        return CheckGifApp(root, settings_file, url=fake_gif.url(page))
+        return CheckGifApp(root, settings_file, url=fake_gif.url(page), system_autostart=system_autostart)
 
     return factory
 
@@ -275,6 +278,90 @@ def test_settings_window_and_file_agree_on_what_a_number_is(make_app, dialogs, t
 
     assert ("showwarning" in dialogs.kinds()) is warned
     assert app.settings.interval_seconds == (300 if warned else 900)
+
+
+class FakeAutostart:
+    def __init__(self, enabled: bool = False, fail: bool = False) -> None:
+        self.enabled = enabled
+        self.fail = fail
+        self.changes: list[bool] = []
+
+    def is_enabled(self) -> bool:
+        return self.enabled
+
+    def enable(self) -> None:
+        self._set(True)
+
+    def disable(self) -> None:
+        self._set(False)
+
+    def _set(self, value: bool) -> None:
+        if self.fail:
+            raise OSError("access denied")
+        self.enabled = value
+        self.changes.append(value)
+
+
+class TestAutostartOption:
+    def test_checkbox_shows_the_state_of_the_system(self, make_app) -> None:
+        app = make_app(system_autostart=FakeAutostart(enabled=True))
+        wait_for_check(app)
+
+        app.open_settings()
+
+        assert app.settings_window.start_with_system.get() == 1
+
+    def test_turning_it_on_and_off(self, make_app) -> None:
+        system = FakeAutostart()
+        app = make_app(system_autostart=system)
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.start_with_system.set(1)
+        app.settings_window.save()
+        app.open_settings()
+        app.settings_window.start_with_system.set(0)
+        app.settings_window.save()
+
+        assert system.changes == [True, False]
+
+    def test_unchanged_checkbox_does_not_touch_the_system(self, make_app) -> None:
+        system = FakeAutostart(enabled=True)
+        app = make_app(system_autostart=system)
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.save()
+
+        assert system.changes == []
+
+    def test_failure_is_reported_and_window_stays_open(self, make_app, dialogs) -> None:
+        app = make_app(system_autostart=FakeAutostart(fail=True))
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.start_with_system.set(1)
+        app.settings_window.save()
+
+        assert dialogs.kinds()[-1] == "showerror"
+        assert app.settings_window.window.winfo_exists()
+
+    def test_defaults_turn_it_off(self, make_app) -> None:
+        app = make_app(system_autostart=FakeAutostart(enabled=True))
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.set_defaults()
+
+        assert app.settings_window.start_with_system.get() == 0
+
+    def test_unsupported_system_disables_the_checkbox(self, make_app) -> None:
+        app = make_app(system_autostart=None)
+        wait_for_check(app)
+
+        app.open_settings()
+
+        assert app.settings_window.start_with_system_box.cget("state") == tk.DISABLED
 
 
 def test_only_one_settings_window(make_app) -> None:

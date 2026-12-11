@@ -1,0 +1,166 @@
+"""Autostart backends. The real registry and ~/.config/autostart are never touched."""
+
+import contextlib
+import sys
+from pathlib import Path
+
+import pytest
+
+from check_gif import autostart
+from check_gif.autostart import RUN_KEY, WindowsAutostart, XdgAutostart, desktop_exec
+
+ROOT = Path(__file__).resolve().parent.parent
+COMMAND = [r"C:\Program Files\Check GIF\Check_GIF.exe"]
+
+
+class FakeWinreg:
+    """The part of ``winreg`` that WindowsAutostart uses, backed by a dict."""
+
+    HKEY_CURRENT_USER = "HKCU"
+    KEY_SET_VALUE = 2
+    REG_SZ = 1
+
+    def __init__(self) -> None:
+        self.keys: dict[tuple[str, str], dict[str, tuple[int, str]]] = {}
+
+    @contextlib.contextmanager
+    def OpenKey(self, root, sub_key, reserved=0, access=0):  # noqa: N802 - winreg's names
+        if (root, sub_key) not in self.keys:
+            raise FileNotFoundError(sub_key)
+        yield (root, sub_key)
+
+    @contextlib.contextmanager
+    def CreateKey(self, root, sub_key):  # noqa: N802
+        self.keys.setdefault((root, sub_key), {})
+        yield (root, sub_key)
+
+    def QueryValueEx(self, key, name):  # noqa: N802
+        try:
+            value_type, value = self.keys[key][name]
+        except KeyError:
+            raise FileNotFoundError(name) from None
+        return value, value_type
+
+    def SetValueEx(self, key, name, reserved, value_type, value):  # noqa: N802
+        self.keys[key][name] = (value_type, value)
+
+    def DeleteValue(self, key, name):  # noqa: N802
+        if name not in self.keys[key]:
+            raise FileNotFoundError(name)
+        del self.keys[key][name]
+
+
+class TestWindows:
+    def test_enable_writes_quoted_command_to_run_key(self) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, COMMAND)
+
+        assert not entry.is_enabled()
+        entry.enable()
+
+        assert entry.is_enabled()
+        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"] == (1, r'"C:\Program Files\Check GIF\Check_GIF.exe"')
+
+    def test_disable_removes_only_our_value(self) -> None:
+        registry = FakeWinreg()
+        registry.keys[("HKCU", RUN_KEY)] = {"OneDrive": (1, "onedrive.exe")}
+        entry = WindowsAutostart(registry, COMMAND)
+        entry.enable()
+
+        entry.disable()
+
+        assert not entry.is_enabled()
+        assert registry.keys[("HKCU", RUN_KEY)] == {"OneDrive": (1, "onedrive.exe")}
+
+    def test_disable_when_already_off(self) -> None:
+        WindowsAutostart(FakeWinreg(), COMMAND).disable()
+
+    def test_entry_removed_by_hand_shows_as_off(self) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, COMMAND)
+        entry.enable()
+
+        del registry.keys[("HKCU", RUN_KEY)]["Check_GIF"]  # e.g. Task Manager > Startup apps
+
+        assert not entry.is_enabled()
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="the real winreg exists only on Windows")
+    def test_fake_matches_the_real_winreg_api(self) -> None:
+        import winreg
+
+        for name in ("OpenKey", "CreateKey", "QueryValueEx", "SetValueEx", "DeleteValue", "HKEY_CURRENT_USER"):
+            assert hasattr(winreg, name)
+
+
+class TestXdg:
+    def test_enable_creates_desktop_entry(self, tmp_path: Path) -> None:
+        entry = XdgAutostart(tmp_path / "autostart", ["/usr/bin/python3", "/home/tomek/Check GIF/script.py"])
+
+        entry.enable()
+
+        content = (tmp_path / "autostart" / "check_gif.desktop").read_text(encoding="utf-8")
+        assert content.startswith("[Desktop Entry]\nType=Application\nName=Check_GIF\n")
+        assert 'Exec=/usr/bin/python3 "/home/tomek/Check GIF/script.py"\n' in content
+        assert entry.is_enabled()
+
+    def test_disable_removes_it(self, tmp_path: Path) -> None:
+        entry = XdgAutostart(tmp_path, ["/usr/bin/check-gif"])
+        entry.enable()
+
+        entry.disable()
+        entry.disable()  # already off
+
+        assert not entry.is_enabled()
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("line", ["Hidden=true", "X-GNOME-Autostart-enabled=false"])
+    def test_entry_switched_off_by_the_desktop_shows_as_off(self, tmp_path: Path, line: str) -> None:
+        entry = XdgAutostart(tmp_path, ["/usr/bin/check-gif"])
+        entry.enable()
+        entry.path.write_text(entry.path.read_text().replace("X-GNOME-Autostart-enabled=true", line))
+
+        assert not entry.is_enabled()
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (["/usr/bin/python3", "/opt/app/script.py"], "/usr/bin/python3 /opt/app/script.py"),
+        (["/usr/bin/python3", "/opt/my app/script.py"], '/usr/bin/python3 "/opt/my app/script.py"'),
+        (["/opt/100%/run"], '"/opt/100%%/run"'),
+        (["/opt/$HOME/run"], '"/opt/\\\\$HOME/run"'),
+        (['/opt/a"b/run'], '"/opt/a\\\\"b/run"'),
+    ],
+)
+def test_desktop_exec_quoting(command: list[str], expected: str) -> None:
+    assert desktop_exec(command) == expected
+
+
+class TestLaunchCommand:
+    def test_source_checkout_runs_script(self) -> None:
+        command = autostart.launch_command()
+
+        assert command[-1] == str(ROOT / "script.py")
+        assert Path(command[0]).name.lower().startswith("python")
+
+    def test_pip_install_runs_module(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(autostart, "PROJECT_DIR", tmp_path)
+
+        assert autostart.launch_command()[1:] == ["-m", "check_gif"]
+
+    def test_frozen_executable_runs_itself(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "executable", str(tmp_path / "Check_GIF.exe"))
+
+        assert autostart.launch_command() == [str((tmp_path / "Check_GIF.exe").resolve())]
+
+
+def test_system_autostart_per_platform(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "linux")
+    linux = autostart.system_autostart()
+    assert isinstance(linux, XdgAutostart)
+    assert linux.path == tmp_path / "autostart" / "check_gif.desktop"
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert autostart.system_autostart() is None
