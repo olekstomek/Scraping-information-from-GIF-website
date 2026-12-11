@@ -65,4 +65,14 @@ def test_unknown_language_switches_to_the_default() -> None:
 
 def test_placeholders_are_filled_in() -> None:
     i18n.set_language("pl")
-    assert tr("countdown.remaining", seconds=90, minutes=1.5) == "Do automatycznego sprawdzenia: 90 s (1.50 min)"
+    assert tr("countdown.remaining", seconds=90, minutes=i18n.format_decimal(1.5)) == (
+        "Do automatycznego sprawdzenia: 90 s (1,50 min)"
+    )
+
+
+def test_decimal_separator_follows_the_language() -> None:
+    assert set(i18n.DECIMAL_SEPARATORS) == set(CATALOGS)
+    i18n.set_language("pl")
+    assert i18n.format_decimal(30) == "30,00"
+    i18n.set_language("en")
+    assert i18n.format_decimal(1.5) == "1.50"

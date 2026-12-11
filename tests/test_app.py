@@ -261,7 +261,7 @@ class TestNewDecisionsWindow:
         window._rebuild()
 
         assert len(window.download_buttons) == app_module.MAX_LISTED
-        assert f"… i {len(window.entries) - app_module.MAX_LISTED} więcej" in listed(app)
+        assert f"… i jeszcze {len(window.entries) - app_module.MAX_LISTED} (" in listed(app)
 
     def test_more_than_ten_decisions_all_get_a_download_button(self, make_app) -> None:
         # After a long weekend the list scrolls instead of hiding decisions without a button.
@@ -740,6 +740,8 @@ class TestLanguage:
         assert app.check_button.cget("text") == "Sprawdź nowe komunikaty"
         assert menu_labels(app) == ["Opcje", "O programie"]
         assert app.new_decisions_window.download_buttons[0][1].cget("text") == "Pobierz decyzję"
+        # Polish decimal comma: "(30,00 min)".
+        assert re.search(r"\(\d+,\d\d min\)$", app.countdown_label.cget("text"))
 
     def test_english_from_the_settings_file(self, make_app) -> None:
         app = make_app(settings=Settings(language="en"))
@@ -749,11 +751,13 @@ class TestLanguage:
         assert app.check_button.cget("text") == "Check new communicates"
         assert app.new_decisions_window.window.title() == "New messages in GIF"
         assert "(3/3 today, found at" in listed(app)
+        assert re.search(r"\(\d+\.\d\d minutes\)$", app.countdown_label.cget("text"))
 
     def test_saved_language_is_applied_at_once(self, make_app, dialogs, tmp_path) -> None:
         app = make_app()
         wait_for_check(app)
         decisions = app.new_decisions_window
+        old_menu = app.root.cget("menu")
 
         app.open_settings()
         assert app.settings_window.language.get() == "pl"
@@ -765,6 +769,9 @@ class TestLanguage:
         assert app.check_button.cget("text") == "Check new communicates"
         assert app.last_check_label.cget("text").startswith("Last check new information: ")
         assert menu_labels(app) == ["Options", "About"]
+        # The menu in the old language is destroyed, not left behind in Tk.
+        assert app.root.cget("menu") != old_menu
+        assert not app.root.tk.call("winfo", "exists", old_menu)
         assert app.new_decisions_window is decisions
         assert decisions.window.title() == "New messages in GIF"
         assert decisions.open_page_button.cget("text") == "Open register page"

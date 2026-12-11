@@ -173,6 +173,10 @@ class CheckGifApp:
 
     # --- menu -------------------------------------------------------------
     def _create_menu(self) -> tk.Menu:
+        # Rebuilt on every change of language: destroy the old one, or its widgets stay in Tk.
+        old = self.root.cget("menu")
+        if old:
+            self.root.nametowidget(old).destroy()
         menubar = tk.Menu(self.root)
         options = tk.Menu(menubar, tearoff=0)
         options.add_command(label=tr("menu.settings"), command=self.open_settings)
@@ -245,7 +249,7 @@ class CheckGifApp:
         else:
             seconds = self.countdown.remaining
             self.countdown_label.config(
-                text=tr("countdown.remaining", seconds=seconds, minutes=seconds / 60), fg="green"
+                text=tr("countdown.remaining", seconds=seconds, minutes=i18n.format_decimal(seconds / 60)), fg="green"
             )
 
     # --- checking ---------------------------------------------------------

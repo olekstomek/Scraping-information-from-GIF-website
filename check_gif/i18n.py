@@ -23,6 +23,12 @@ LANGUAGE_NAMES = {
     "en": "English",
 }
 
+# "30,00 min" in Polish, "30.00 minutes" in English.
+DECIMAL_SEPARATORS = {
+    "pl": ",",
+    "en": ".",
+}
+
 CATALOGS: dict[str, dict[str, str]] = {
     "en": {
         # main window
@@ -36,7 +42,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "button.check": "Check new communicates",
         "countdown.disabled": "Automatic checking disabled",
         "countdown.checking": "Checking new information on GIF website...",
-        "countdown.remaining": "Time to automate check: {seconds} seconds ({minutes:.2f} minutes)",
+        "countdown.remaining": "Time to automate check: {seconds} seconds ({minutes} minutes)",
         "filter.warning": (
             "⚠ Filtered: not all decisions are reported, only these kinds chosen in the settings: "
             "{kinds} (and kinds GIF may add in the future)."
@@ -121,7 +127,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "button.check": "Sprawdź nowe komunikaty",
         "countdown.disabled": "Automatyczne sprawdzanie wyłączone",
         "countdown.checking": "Sprawdzanie nowych informacji na stronie GIF...",
-        "countdown.remaining": "Do automatycznego sprawdzenia: {seconds} s ({minutes:.2f} min)",
+        "countdown.remaining": "Do automatycznego sprawdzenia: {seconds} s ({minutes} min)",
         "filter.warning": (
             "⚠ Filtr: nie wszystkie decyzje są zgłaszane, tylko te rodzaje wybrane w ustawieniach: "
             "{kinds} (oraz rodzaje, które GIF może dodać w przyszłości)."
@@ -147,7 +153,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "decisions.open_page": "Otwórz stronę rejestru",
         "decisions.close": "Zamknij",
         "decisions.download": "Pobierz decyzję",
-        "decisions.more": "… i {count} więcej (zobacz stronę rejestru).",
+        "decisions.more": "… i jeszcze {count} (zobacz stronę rejestru).",
         "decisions.no_product_name": "(brak nazwy produktu)",
         "counter": "({number}/{of_day} {when}{found})",
         "counter.today": "dzisiaj",
@@ -222,6 +228,11 @@ def tr(key: str, /, **values: object) -> str:
     (tests make sure that never happens), an unknown key gives the key itself."""
     text = CATALOGS[_current].get(key) or CATALOGS["en"].get(key, key)
     return text.format(**values) if values else text
+
+
+def format_decimal(value: float, digits: int = 2) -> str:
+    """``value`` with ``digits`` decimal places and the decimal separator of the current language."""
+    return f"{value:.{digits}f}".replace(".", DECIMAL_SEPARATORS.get(_current, "."))
 
 
 def plural_form(count: int, language: str | None = None) -> str:
