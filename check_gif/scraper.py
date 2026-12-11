@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 import requests
@@ -69,6 +69,10 @@ class CheckResult:
     newest: LastSeen | None
     # Local time when the page was downloaded, i.e. when these announcements were found.
     checked_at: datetime | None = None
+    # The day the check judged "today" by (summarize's ``today``). The dialog says "today" /
+    # "yesterday" relative to it, not to the clock when the dialog opens, which may be
+    # after midnight.
+    today: date | None = field(default=None, compare=False)
 
     @property
     def new_messages(self) -> int:
@@ -191,7 +195,7 @@ def summarize(entries: Iterable[Entry | date], today: date, seen: LastSeen | Non
     rows = [e if isinstance(e, Entry) else Entry(e, "") for e in entries]
     published = _newest_first([e for e in rows if e.published <= today])
     if not published:
-        return CheckResult(new_entries=(), newest=seen)
+        return CheckResult(new_entries=(), newest=seen, today=today)
 
     per_day: dict[date, int] = {}
     for entry in published:
@@ -211,7 +215,7 @@ def summarize(entries: Iterable[Entry | date], today: date, seen: LastSeen | Non
             is_new = day > seen.latest_date or (day == seen.latest_date and number > seen.count)
         if is_new:
             new_entries.append(NewEntry(entry, number, per_day[day]))
-    return CheckResult(new_entries=tuple(new_entries), newest=newest)
+    return CheckResult(new_entries=tuple(new_entries), newest=newest, today=today)
 
 
 def check_for_new_messages(

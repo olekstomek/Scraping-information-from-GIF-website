@@ -236,9 +236,7 @@ class CheckGifApp:
         # Remember what the page shows now before the (modal) dialog: an automatic check that
         # runs while the dialog is open must not report the same announcements again.
         self._remember_seen(result)
-        if notify and messagebox.askyesno(
-            "New messages in GIF", notification_text(result, date.today()), parent=self.root
-        ):
+        if notify and messagebox.askyesno("New messages in GIF", notification_text(result), parent=self.root):
             webbrowser.open(self.url)
 
     def _remember_seen(self, result: scraper.CheckResult) -> None:
