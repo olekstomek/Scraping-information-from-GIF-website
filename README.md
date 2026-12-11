@@ -14,34 +14,39 @@ python script.py
 
 On Linux tkinter may have to be installed separately (e.g. `sudo apt install python3-tk`).
 
-The program's task is to automatically check whether new decisions on pharmaceutical products appeared on the website of the Main Pharmaceutical Inspectorate (https://rdg.rejestrymedyczne.csioz.gov.pl/). 
-Old page: https://archiwum.gif.gov.pl/pl/decyzje-i-komunikaty/decyzje/decyzje
+The program's task is to automatically check whether new decisions on pharmaceutical products (withdrawals, suspensions, bans on placing on the market...) appeared in the register of decisions of the Main Pharmaceutical Inspectorate (https://rdg.ezdrowie.gov.pl/).
+It does not read the web page itself: it downloads the register's XML export (https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml, the "download XML" button on that page), which has named fields and a unique id for every decision, so a change in the look of the page does not break it.
+Old pages: https://rdg.rejestrymedyczne.csioz.gov.pl/, https://archiwum.gif.gov.pl/pl/decyzje-i-komunikaty/decyzje/decyzje
 
 ![](gif_pharmacy.gif)
 
 In the main window:
 - if you see the message "No new messages" it means that currently no new information was found on the site,
-- if you see "Check failed" the page could not be downloaded or its layout changed (details are shown after a manual check),
-- if you see "N new messages on GIF website!" this means that new information has been found on the page, the program will also suggest opening a web page containing detailed information in the default operating system browser.
+- if you see "Check failed" the register could not be downloaded or is not the expected XML file (details are shown after a manual check),
+- if you see "N new messages on GIF website!" this means that new decisions have been found, the program will also suggest opening the register page (https://rdg.ezdrowie.gov.pl/) in the default operating system browser.
 
-"New" means "not reported to you yet". The program remembers the newest announcement it has already reported (its date and how many announcements had that date) in the file `last_seen.json`, so:
-- announcements published while your computer was off (e.g. over the weekend) are reported at the next start,
-- an announcement published later the same day (e.g. a third one at 14:00 after two at 9:00) is reported too,
-- the dialog is shown once for each new announcement, both during automatic and manual checks, and it does not come back every few minutes for the same ones. After it has been shown, the main window says "No new messages" again until something newer is published.
+"New" means "not reported to you yet". Every decision in the register has a unique id (the one in its "download decision" link; the decision number itself is not unique, GIF sometimes publishes one decision as two entries with the same number). The program remembers the ids of all decisions it has already seen in the file `last_seen.json` (about 30 KB), so:
+- decisions published while your computer was off (e.g. over the weekend) are reported at the next start,
+- a decision published later the same day (e.g. a third one at 14:00 after two at 9:00) is reported too, and so is one added to the register later with an earlier date,
+- the dialog is shown once for each new decision, both during automatic and manual checks, and it does not come back every few minutes for the same ones. After it has been shown, the main window says "No new messages" again until something newer is published.
 
-On the very first run (no `last_seen.json` yet) the announcements dated today count as new.
+On the very first run (no `last_seen.json` yet) the decisions dated today count as new. A `last_seen.json` left by version 2.1 (which read the HTML page and stored the newest date and a count) is migrated: the first check reports what is newer than it, and the file is then saved in the new format.
 
-The dialog lists the title of every new announcement, newest first, with a counter underneath saying which announcement of that day it is, e.g.:
+The register file (about 1 MB) is downloaded with the `If-None-Match` / `If-Modified-Since` headers of the previous download, so if the server supports them and nothing changed, it answers "304 Not Modified" and nothing is downloaded again.
+
+The dialog lists every new decision, newest first: the products, then the kind of decision, its number and the marketing authorisation holder, and a counter saying which decision of that day it is, e.g.:
 
 ```
-• Paracetamolum 500 mg, tabletki
-   (3/3 today, found at 18:09)
+• Slow-Mag B6 535 mg + 5 mg, Tabletki dojelitowe
+   Wycofanie z obrotu, Zakaz wprowadzania · 71/WC/ZW/2026 · ETHIFARM Sp. z o.o. Spółka Komandytowa
+   (2/2 today, found at 18:09)
 
-• Ibuprofenum 200 mg, kapsułki
-   (2/3 today, found at 18:09)
+• Krople żołądkowe z papaweryną (Fortestomachicae), Krople doustne
+   Wycofanie z obrotu · 70/WC/ZW/2026 · ...
+   (1/2 today, found at 18:09)
 ```
 
-`(3/3 today, found at 18:09)` means "the 3rd of the 3 announcements published today, found by the check at 18:09" (the time the program downloaded the page, in your computer's time zone); announcements from earlier days show `yesterday` or the date instead of `today`. At most 10 titles are listed ("… and N more" below them). The title is taken from the table column whose header contains "Tytuł", "Nazwa", "Produkt" or "Temat" (otherwise from the 2nd column). The order within a day is read from the order of the rows: the page is assumed to list the newest first, unless its dates show that it lists the oldest first.
+A decision with several reasons for the same product (above: withdrawal and a ban on placing on the market) is one item. `(2/2 today, found at 18:09)` means "the 2nd of the 2 decisions dated today, found by the check at 18:09" (the time the program downloaded the register, in your computer's time zone); decisions from earlier days show `yesterday` or the date instead of `today`. The order within a day is the order of the register file. At most 10 decisions are listed ("… and N more" below them).
 
 In the program window you can also see when the last message check took place (applies to manual as well as automatic). You can perform a manual check by clicking the "Check new communicates" button. At the bottom of the window you can see the countdown to be automatically checked in seconds and also in minutes. If you turn off automatic checking, a message will appear in the program window: "Automatic checking disabled" (the time will count down in the background but no automatic checking will be performed). Saving the settings does not reset the countdown of the current time (even if a new time value has been set) - the new time will be counted down after checking the information automatically or after checking the information manually.
 
@@ -81,9 +86,10 @@ ruff check . && ruff format --check .
 `CHECK_GIF_CONFIG_DIR` points the app at another config directory, so a test run does not change your real settings.
 The tests always use a temporary one.
 
-The tests never touch the real GIF website. `tests/fake_gif_server.py` serves the HTML pages from
-`tests/fixtures/` (a table imitating the GIF decision register, plus broken layouts and HTTP errors)
-on `127.0.0.1`, and any other network connection or DNS lookup fails the test (proxy variables are ignored as well).
+The tests never touch the real GIF website. `tests/fake_gif_server.py` serves the files from
+`tests/fixtures/` (`register.xml` is a trimmed copy of the real XML export with its quirks, plus broken files, an HTML
+maintenance page and HTTP errors; it supports `ETag` / `304 Not Modified`) on `127.0.0.1`, and any other network
+connection or DNS lookup fails the test (proxy variables are ignored as well).
 
 Dependencies: `pyproject.toml` declares compatible ranges, `requirements*.txt` pin the exact tested versions, and
 `tests/test_dependencies.py` fails if the two drift apart. Dependabot (`.github/dependabot.yml`) proposes updates weekly.
@@ -92,14 +98,14 @@ You can also run the application against the test page by hand:
 
 ```bash
 python -m tests.fake_gif_server --port 8000
-CHECK_GIF_URL=http://127.0.0.1:8000/gif_decisions.html CHECK_GIF_CONFIG_DIR=/tmp/check_gif python script.py   # Windows: set both variables first
+CHECK_GIF_URL=http://127.0.0.1:8000/register.xml CHECK_GIF_CONFIG_DIR=/tmp/check_gif python script.py   # Windows: set both variables first
 ```
 
 Code layout:
 
-- `check_gif/scraper.py` - downloading the page and reading dates from the table (no GUI),
+- `check_gif/register.py` - downloading and parsing the XML register, deciding which decisions are new (no GUI),
 - `check_gif/settings.py` - reading, validating, migrating and saving the settings file,
-- `check_gif/state.py` - the "last seen announcement" file,
+- `check_gif/state.py` - the "already seen decisions" file (`last_seen.json`),
 - `check_gif/paths.py` - where the files live (`platformdirs`),
 - `check_gif/autostart.py` - starting with the system (Windows registry, XDG autostart),
 - `check_gif/storage.py` - atomic file writes,

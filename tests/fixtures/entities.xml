@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE Decyzje [
+  <!ENTITY secret SYSTEM "file:///etc/hostname">
+  <!ENTITY lol "lol">
+  <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
+]>
+<Decyzje>
+  <Decyzja>
+    <DataDecyzji>{{TODAY}}</DataDecyzji>
+    <NumerDecyzji>&secret;&lol2;</NumerDecyzji>
+    <Przyczyna>
+      <PrzyczynaNazwa>Wycofanie z obrotu</PrzyczynaNazwa>
+      <Produkt><NazwaProduktuLeczniczego>X&secret;</NazwaProduktuLeczniczego></Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE</LinkDoPobraniaDecyzji>
+  </Decyzja>
+</Decyzje>
