@@ -541,6 +541,16 @@ class TestAutostartOption:
         assert dialogs.kinds()[-1] == "showerror"
         assert app.settings_window.window.winfo_exists()
 
+    def test_defaults_set_30_minutes(self, make_app) -> None:
+        app = make_app(settings=Settings(interval_seconds=600))
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.set_defaults()
+
+        assert app.settings_window.interval.get() == "1800"
+        assert app.settings.interval_seconds == 600  # applied only after "Save settings"
+
     def test_defaults_turn_it_off(self, make_app) -> None:
         app = make_app(system_autostart=FakeAutostart(enabled=True))
         wait_for_check(app)

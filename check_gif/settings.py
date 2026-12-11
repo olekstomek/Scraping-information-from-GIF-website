@@ -5,7 +5,7 @@ Settings are stored as JSON with a schema version, so the format can evolve::
     {
       "version": 2,
       "automatic_checking": true,
-      "interval_seconds": 600,
+      "interval_seconds": 1800,
       "reset_timer_after_manual_check": true,
       "confirm_exit": true,
       "ignored_decision_kinds": ["Wstrzymanie reklam"]
@@ -39,7 +39,7 @@ SCHEMA_VERSION = 2
 
 MIN_INTERVAL_SECONDS = 300
 MAX_INTERVAL_SECONDS = 3600
-DEFAULT_INTERVAL_SECONDS = 600
+DEFAULT_INTERVAL_SECONDS = 1800  # 30 minutes
 
 # Optional sign and ASCII digits only. int() alone would also accept "1_000" or
 # full-width digits, while str.isdigit() accepts "²", which int() rejects.
