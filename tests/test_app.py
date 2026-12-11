@@ -592,3 +592,123 @@ def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeyp
 
     assert app.status_label.cget("text") == "Check failed"
     assert dialogs.kinds()[-1] == "showerror"
+
+
+class TestDecisionKinds:
+    def test_ignored_kinds_are_not_reported(self, make_app, dialogs, tmp_path) -> None:
+        app = make_app(settings=Settings(ignored_decision_kinds=("Zakaz wprowadzania",)))
+
+        wait_for_check(app)
+
+        # Slow-Mag has both kinds, so it is still reported; the ban-only entry of 70/WC/ZW is not.
+        assert app.status_label.cget("text") == "2 new messages on GIF website!"
+        message = listed(app)
+        assert "Slow-Mag" in message
+        assert "Wycofanie z obrotu · 70/WC/ZW/2026" in message
+        assert "\n   Zakaz wprowadzania · 70/WC/ZW/2026" not in message
+        # The counter speaks only of the decisions of the wanted kinds: 2 today, not 3.
+        assert "(2/2 today" in message and "(1/2 today" in message and "/3 today" not in message
+        assert len(load_seen(tmp_path / "last_seen.json").keys) == 6
+
+    def test_ignored_decisions_are_remembered_and_not_reported_after_switching_on(
+        self, make_app, dialogs, tmp_path
+    ) -> None:
+        first = make_app(settings=Settings(ignored_decision_kinds=("Wycofanie z obrotu", "Zakaz wprowadzania")))
+        wait_for_check(first)
+        assert first.new_decisions_window is None
+        assert first.status_label.cget("text") == "No new messages"
+
+        app = make_app(settings=Settings(), last_seen=load_seen(tmp_path / "last_seen.json"))
+        wait_for_check(app)
+
+        assert app.new_decisions_window is None
+        assert app.status_label.cget("text") == "No new messages"
+
+    def test_settings_window_saves_unticked_kinds(self, make_app, dialogs, tmp_path) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        app.open_settings()
+        window = app.settings_window
+        assert list(window.notify_about) == list(app_module.register.DECISION_KINDS)
+        assert all(variable.get() for variable in window.notify_about.values())
+        window.notify_about["Wstrzymanie reklam"].set(0)
+        window.notify_about["Ponowne dopuszczenie do obrotu"].set(0)
+        window.save()
+
+        expected = ("Ponowne dopuszczenie do obrotu", "Wstrzymanie reklam")
+        assert app.settings.ignored_decision_kinds == expected
+        assert load_settings(tmp_path / "settings.json").ignored_decision_kinds == expected
+
+    def test_at_least_one_kind_must_be_ticked(self, make_app, dialogs, tmp_path) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        app.open_settings()
+        window = app.settings_window
+        for variable in window.notify_about.values():
+            variable.set(0)
+        window.save()
+
+        assert dialogs.kinds()[-1] == "showwarning"
+        assert app.settings.ignored_decision_kinds == ()
+        assert window.window.winfo_exists()
+
+    def test_defaults_tick_every_kind(self, make_app) -> None:
+        app = make_app(settings=Settings(ignored_decision_kinds=("Wstrzymanie reklam",)))
+        wait_for_check(app)
+
+        app.open_settings()
+        window = app.settings_window
+        assert window.notify_about["Wstrzymanie reklam"].get() == 0
+        window.set_defaults()
+
+        assert all(variable.get() for variable in window.notify_about.values())
+
+    def test_kind_no_longer_known_can_be_switched_back_on(self, make_app, dialogs) -> None:
+        app = make_app(settings=Settings(ignored_decision_kinds=("Stary rodzaj",)))
+        wait_for_check(app)
+
+        app.open_settings()
+        window = app.settings_window
+        assert window.notify_about["Stary rodzaj"].get() == 0
+        window.notify_about["Stary rodzaj"].set(1)
+        window.save()
+
+        assert app.settings.ignored_decision_kinds == ()
+
+    def test_no_filter_warning_when_every_kind_is_reported(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        assert not app.filter_label.winfo_ismapped()
+
+    def test_filter_warning_lists_the_reported_kinds(self, make_app) -> None:
+        app = make_app(settings=Settings(ignored_decision_kinds=("Wstrzymanie reklam", "Zakaz wprowadzania")))
+        wait_for_check(app)
+        app.root.update()
+
+        text = app.filter_label.cget("text")
+        assert app.filter_label.winfo_ismapped()
+        assert "not all decisions are reported" in text
+        assert "Wycofanie z obrotu, Wstrzymanie w obrocie, Ponowne dopuszczenie do obrotu" in text
+        assert "Wstrzymanie reklam" not in text and "Zakaz wprowadzania" not in text
+        # The window grew so the warning is not cut off.
+        assert app.root.winfo_height() >= app.root.winfo_reqheight()
+
+    def test_filter_warning_follows_saved_settings(self, make_app, dialogs) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.notify_about["Wstrzymanie reklam"].set(0)
+        app.settings_window.save()
+        app.root.update()
+        assert app.filter_label.winfo_ismapped()
+        assert "Wstrzymanie reklam" not in app.filter_label.cget("text")
+
+        app.open_settings()
+        app.settings_window.notify_about["Wstrzymanie reklam"].set(1)
+        app.settings_window.save()
+        app.root.update()
+        assert not app.filter_label.winfo_ismapped()

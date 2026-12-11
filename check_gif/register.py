@@ -71,6 +71,33 @@ _LINK_ID = re.compile(
 # Documents with a DOCTYPE are rejected altogether (see parse_register), as defusedxml does.
 _PARSER = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True, huge_tree=False)
 
+# The kinds of decision (``<PrzyczynaNazwa>``) found in the real file (December 2026), the same as the
+# "Rodzaj decyzji" list on the register page. Shown as checkboxes in the settings; a kind not listed
+# here (one GIF adds later) is always reported, see ``is_wanted``.
+DECISION_KINDS = (
+    "Wycofanie z obrotu",
+    "Wstrzymanie w obrocie",
+    "Zakaz wprowadzania",
+    "Ponowne dopuszczenie do obrotu",
+    "Wstrzymanie reklam",
+)
+
+
+def normalize_kind(kind: str) -> str:
+    """Compare kinds of decision ignoring case and extra spaces ("Wycofanie  z Obrotu")."""
+    return " ".join(kind.split()).casefold()
+
+
+def is_wanted(decision: Decision, ignored_kinds: Iterable[str]) -> bool:
+    """False only if every kind of the decision is switched off in the settings.
+
+    A decision with several reasons (e.g. withdrawal and a ban on placing on the market) is
+    wanted if any of its kinds is; one without a kind, or of a kind the settings do not list
+    (``ignored_kinds`` names only what the user switched off, so e.g. a kind GIF adds later), too.
+    """
+    ignored = {normalize_kind(kind) for kind in ignored_kinds}
+    return not ignored or not decision.kinds or any(normalize_kind(kind) not in ignored for kind in decision.kinds)
+
 
 class RegisterError(Exception):
     """The register could not be downloaded or is not the XML file the app expects."""
@@ -333,7 +360,12 @@ def _decision(element: etree._Element) -> Decision | None:
     return Decision(key, issued, number, reasons, link)
 
 
-def summarize(decisions: Iterable[Decision], today: date, seen: Seen | LastSeen | None = None) -> CheckResult:
+def summarize(
+    decisions: Iterable[Decision],
+    today: date,
+    seen: Seen | LastSeen | None = None,
+    ignored_kinds: Iterable[str] = (),
+) -> CheckResult:
     """Find the decisions the user has not been told about yet.
 
     * ``Seen`` (the usual case): every decision whose key is not in it is new, whatever its
@@ -352,9 +384,15 @@ def summarize(decisions: Iterable[Decision], today: date, seen: Seen | LastSeen 
     (e.g. a new link format), not the register: reporting all of it would flood the window
     with years of decisions, so it is treated like a first run (only today's decisions are new).
 
+    Decisions of the kinds in ``ignored_kinds`` (switched off in the settings, see ``is_wanted``)
+    are not reported, but their keys go into the marker like all others, so switching a kind
+    back on later does not report years of old decisions of that kind.
+
     Each new decision gets its number within its day (1 = first in the file that day) and
-    that day's total, e.g. 2 of 2.
+    that day's total, e.g. 2 of 2. Both count only the wanted decisions, so with a kind
+    switched off the counter does not speak of decisions the user never sees.
     """
+    ignored_kinds = tuple(ignored_kinds)
     decisions = list(decisions)
     current = frozenset(d.key for d in decisions)
     known = seen.keys if isinstance(seen, Seen) else frozenset()
@@ -373,15 +411,22 @@ def summarize(decisions: Iterable[Decision], today: date, seen: Seen | LastSeen 
 
     new = []
     for day, of_day in per_day.items():
-        for number, decision in enumerate(of_day, start=1):
+        wanted = [is_wanted(decision, ignored_kinds) for decision in of_day]
+        number = 0
+        # ``position`` counts all entries of the day, as a LastSeen marker did; ``number`` only
+        # the wanted ones.
+        for position, (decision, is_reported) in enumerate(zip(of_day, wanted, strict=True), start=1):
+            if not is_reported:
+                continue
+            number += 1
             if isinstance(seen, Seen):
                 is_new = decision.key not in seen.keys
             elif isinstance(seen, LastSeen):
-                is_new = day > seen.latest_date or (day == seen.latest_date and number > seen.count)
+                is_new = day > seen.latest_date or (day == seen.latest_date and position > seen.count)
             else:
                 is_new = day == today
             if is_new:
-                new.append(NewDecision(decision, number, len(of_day)))
+                new.append(NewDecision(decision, number, sum(wanted)))
     new.sort(key=lambda n: (n.decision.issued, n.number), reverse=True)
     return CheckResult(
         new_decisions=tuple(new),
@@ -398,6 +443,7 @@ def check_for_new_messages(
     validators: Validators | None = None,
     session: requests.Session | None = None,
     timeout: float | tuple[float, float] = TIMEOUT,
+    ignored_kinds: Iterable[str] = (),
 ) -> CheckResult:
     # Validators only make sense together with the marker of the same download.
     download = fetch_register(
@@ -406,7 +452,7 @@ def check_for_new_messages(
     checked_at = datetime.now()
     if download.content is None:
         return CheckResult((), seen, checked_at=checked_at, today=today, validators=download.validators)
-    result = summarize(parse_register(download.content), today, seen)
+    result = summarize(parse_register(download.content), today, seen, ignored_kinds)
     return CheckResult(
         result.new_decisions, result.seen, checked_at=checked_at, today=today, validators=download.validators
     )

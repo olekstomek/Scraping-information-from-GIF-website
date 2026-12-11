@@ -3,12 +3,17 @@
 Settings are stored as JSON with a schema version, so the format can evolve::
 
     {
-      "version": 1,
+      "version": 2,
       "automatic_checking": true,
       "interval_seconds": 600,
       "reset_timer_after_manual_check": true,
-      "confirm_exit": true
+      "confirm_exit": true,
+      "ignored_decision_kinds": ["Wstrzymanie reklam"]
     }
+
+``ignored_decision_kinds`` lists the kinds of decision (``<PrzyczynaNazwa>``) the user switched
+off; it stores what is off rather than what is on, so a kind GIF adds later is reported.
+Version 1 had no such field (everything was reported) and is migrated by adding an empty list.
 
 Versions before 2.1 kept a plain text file with four lines (1/0, seconds, 1/0,
 1/0). Such a file is read once (:func:`Settings.from_legacy_text`) and migrated
@@ -25,11 +30,12 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from check_gif.register import DECISION_KINDS, normalize_kind
 from check_gif.storage import atomic_write_text
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIN_INTERVAL_SECONDS = 300
 MAX_INTERVAL_SECONDS = 3600
@@ -73,13 +79,25 @@ class Settings:
     interval_seconds: int = DEFAULT_INTERVAL_SECONDS
     reset_timer_after_manual_check: bool = True
     confirm_exit: bool = True
+    # Kinds of decision not to notify about; empty = notify about everything.
+    ignored_decision_kinds: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         self.interval_seconds = clamp_interval(self.interval_seconds)
+        # Sorted and without duplicates (ignoring case and spaces, like the filter) or blanks, so
+        # equal choices compare and save equal; a known kind is stored with its own spelling.
+        canonical = {normalize_kind(kind): kind for kind in DECISION_KINDS}
+        unique: dict[str, str] = {}
+        for kind in self.ignored_decision_kinds:
+            if kind.strip():
+                unique.setdefault(normalize_kind(kind), " ".join(kind.split()))
+        self.ignored_decision_kinds = tuple(sorted(canonical.get(key, kind) for key, kind in unique.items()))
 
     # --- JSON (current format) ----------------------------------------------
     def to_json(self) -> str:
-        return json.dumps({"version": SCHEMA_VERSION, **asdict(self)}, indent=2) + "\n"
+        data = asdict(self)
+        data["ignored_decision_kinds"] = list(self.ignored_decision_kinds)
+        return json.dumps({"version": SCHEMA_VERSION, **data}, indent=2, ensure_ascii=False) + "\n"
 
     @classmethod
     def from_json(cls, text: str) -> Settings:
@@ -109,6 +127,10 @@ class Settings:
             if field.name == "interval_seconds":
                 if isinstance(value, bool) or not isinstance(value, int):
                     raise SettingsError(f"interval_seconds must be a whole number, got {value!r}")
+            elif field.name == "ignored_decision_kinds":
+                if not isinstance(value, list) or not all(isinstance(kind, str) for kind in value):
+                    raise SettingsError(f"ignored_decision_kinds must be a list of strings, got {value!r}")
+                value = tuple(value)
             elif not isinstance(value, bool):
                 raise SettingsError(f"{field.name} must be true or false, got {value!r}")
             values[field.name] = value
@@ -136,10 +158,13 @@ class Settings:
 def _migrate(data: dict[str, Any], version: int) -> dict[str, Any]:
     """Upgrade ``data`` from ``version`` to SCHEMA_VERSION, one step at a time.
 
-    Version 1 is the first JSON schema, so there is nothing to do yet. When the
-    schema changes, bump SCHEMA_VERSION and add a step here, e.g.
-    ``if version == 1: data["new_field"] = ...; version = 2``.
+    To change the schema, bump SCHEMA_VERSION and add a step here.
     """
+    data = dict(data)
+    if version == 1:
+        # Version 1 reported every kind of decision.
+        data["ignored_decision_kinds"] = []
+        version = 2
     return data
 
 

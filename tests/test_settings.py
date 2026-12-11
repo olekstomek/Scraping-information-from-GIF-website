@@ -62,6 +62,7 @@ def test_round_trip_is_versioned_json(tmp_path: Path) -> None:
         "interval_seconds": 1200,
         "reset_timer_after_manual_check": False,
         "confirm_exit": True,
+        "ignored_decision_kinds": [],
     }
     assert load_settings(path) == settings
 
@@ -169,3 +170,59 @@ def test_unwritable_location_still_returns_defaults(tmp_path: Path) -> None:
     path = not_a_directory / "settings.json"
 
     assert load_settings(path) == Settings()
+
+
+class TestIgnoredDecisionKinds:
+    def test_default_is_to_notify_about_every_kind(self) -> None:
+        assert Settings().ignored_decision_kinds == ()
+
+    def test_round_trip_keeps_polish_names_readable(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        settings = Settings(ignored_decision_kinds=("Wstrzymanie reklam", "Ponowne dopuszczenie do obrotu"))
+
+        save_settings(path, settings)
+
+        assert json.loads(path.read_text(encoding="utf-8"))["ignored_decision_kinds"] == [
+            "Ponowne dopuszczenie do obrotu",
+            "Wstrzymanie reklam",
+        ]
+        assert load_settings(path) == settings
+
+    def test_kinds_are_deduplicated_sorted_and_trimmed(self) -> None:
+        settings = Settings(
+            ignored_decision_kinds=("Zakaz  wprowadzania ", "Wstrzymanie reklam", "Zakaz wprowadzania", " ")
+        )
+
+        assert settings.ignored_decision_kinds == ("Wstrzymanie reklam", "Zakaz wprowadzania")
+
+    def test_kinds_differing_only_in_case_are_one_kind(self) -> None:
+        settings = Settings(ignored_decision_kinds=("wstrzymanie REKLAM", "Wstrzymanie reklam", "stary Rodzaj"))
+
+        # A known kind gets its own spelling; an unknown one keeps the first spelling seen.
+        assert settings.ignored_decision_kinds == ("Wstrzymanie reklam", "stary Rodzaj")
+
+    def test_non_ascii_is_written_as_is(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+
+        save_settings(path, Settings(ignored_decision_kinds=("Zażółć",)))
+
+        assert '"Zażółć"' in path.read_text(encoding="utf-8")
+
+    def test_version_1_file_is_migrated_to_notify_about_everything(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text('{"version": 1, "interval_seconds": 900, "confirm_exit": false}', encoding="utf-8")
+
+        settings = load_settings(path)
+
+        assert settings == Settings(interval_seconds=900, confirm_exit=False, ignored_decision_kinds=())
+        save_settings(path, settings)
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 2
+
+    @pytest.mark.parametrize(
+        "value", ['"Wstrzymanie reklam"', "[1]", '{"Wstrzymanie reklam": true}', "null", '["ok", null]']
+    )
+    def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text(f'{{"version": 2, "ignored_decision_kinds": {value}}}', encoding="utf-8")
+
+        assert load_settings(path) == Settings()

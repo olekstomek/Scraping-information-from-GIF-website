@@ -14,7 +14,15 @@ from pathlib import Path
 from tkinter import messagebox
 
 from check_gif import autostart, paths, register
-from check_gif.logic import MAX_LISTED, Countdown, download_url, entry_text, should_notify, status_text
+from check_gif.logic import (
+    MAX_LISTED,
+    Countdown,
+    download_url,
+    entry_text,
+    filter_warning,
+    should_notify,
+    status_text,
+)
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
     MAX_INTERVAL_SECONDS,
@@ -126,8 +134,13 @@ class CheckGifApp:
             command=self.manual_check,
         )
         self.check_button.pack()
+        # Shown only while some kinds of decision are switched off (packed below the countdown).
+        self.filter_label = tk.Label(
+            root, fg="#b35900", justify=tk.LEFT, wraplength=self.WIDTH - 20, font=("Helvetica", 9)
+        )
         self.countdown_label = tk.Label(root)
         self.countdown_label.pack(side=tk.BOTTOM)
+        self._update_filter_label()
 
         self._update_countdown_label()
         self.root.after(1000, self._tick)
@@ -165,6 +178,21 @@ class CheckGifApp:
         self.settings = settings
         self.countdown.interval = settings.interval_seconds
         self._update_countdown_label()
+        self._update_filter_label()
+
+    def _update_filter_label(self) -> None:
+        text = filter_warning(self.settings.ignored_decision_kinds)
+        if text:
+            self.filter_label.config(text=text)
+            self.filter_label.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=(0, 6), before=self.countdown_label)
+        else:
+            self.filter_label.pack_forget()
+        # Grow the window if needed, so the warning is never cut off.
+        self.root.update_idletasks()
+        height = max(self.HEIGHT, self.root.winfo_reqheight())
+        self.root.minsize(self.WIDTH, height)
+        if self.root.winfo_height() < height:
+            self.root.geometry(f"{max(self.WIDTH, self.root.winfo_width())}x{height}")
 
     def confirm_quit(self) -> None:
         if not self.settings.confirm_exit or messagebox.askokcancel(
@@ -197,9 +225,12 @@ class CheckGifApp:
         url: str,
         seen: register.Seen | register.LastSeen | None,
         validators: register.Validators | None,
+        ignored_kinds: tuple[str, ...] = (),
     ) -> register.CheckResult:
         # Looked up at call time, so tests can replace register.check_for_new_messages.
-        return register.check_for_new_messages(today, url, seen, validators=validators)
+        # Decisions of the kinds switched off in the settings are neither shown nor counted,
+        # but they are remembered as seen like the rest (see register.summarize).
+        return register.check_for_new_messages(today, url, seen, validators=validators, ignored_kinds=ignored_kinds)
 
     def manual_check(self) -> None:
         if self.settings.reset_timer_after_manual_check:
@@ -210,7 +241,9 @@ class CheckGifApp:
         """Run the HTTP request in a worker thread so the window never freezes."""
         if self._pending is not None:
             return
-        self._pending = run_in_daemon_thread(self._check, date.today(), self.url, self.seen, self.validators)
+        self._pending = run_in_daemon_thread(
+            self._check, date.today(), self.url, self.seen, self.validators, self.settings.ignored_decision_kinds
+        )
         self.check_button.config(state=tk.DISABLED)
         self._update_countdown_label()
         self.root.after(POLL_MS, self._poll_check, manual)
@@ -394,7 +427,6 @@ class SettingsWindow:
         self.window = tk.Toplevel(app.root)
         self.window.title("Settings")
         self.window.resizable(False, False)
-        center_window(self.window, 520, 270)
         set_window_icon(self.window, "settings.ico")
 
         self.automatic_checking = tk.IntVar(value=int(current.automatic_checking))
@@ -404,6 +436,15 @@ class SettingsWindow:
         # Read from the system, not from settings.json: the entry may have been removed by hand.
         self.autostart_was_enabled = self._autostart_enabled()
         self.start_with_system = tk.IntVar(value=int(self.autostart_was_enabled))
+        # One checkbox per kind of decision, ticked = notify. A kind switched off in settings.json
+        # but no longer in DECISION_KINDS still gets a checkbox, so it can be switched back on.
+        ignored = set(current.ignored_decision_kinds)
+        known = {register.normalize_kind(kind) for kind in register.DECISION_KINDS}
+        kinds = [*register.DECISION_KINDS, *(k for k in sorted(ignored) if register.normalize_kind(k) not in known)]
+        ignored_normalized = {register.normalize_kind(kind) for kind in ignored}
+        self.notify_about = {
+            kind: tk.IntVar(value=int(register.normalize_kind(kind) not in ignored_normalized)) for kind in kinds
+        }
 
         w = self.window
         tk.Label(w, text="Automatic checking:").grid(column=0, row=0, rowspan=2, sticky=tk.W)
@@ -442,15 +483,26 @@ class SettingsWindow:
         )
         self.start_with_system_box.grid(column=1, row=10, sticky=tk.W)
 
+        first_kind_row = 11
+        tk.Label(w, text="Notify about decisions\n(new kinds are always reported):", justify=tk.LEFT).grid(
+            column=0, row=first_kind_row, rowspan=len(kinds), sticky=tk.NW
+        )
+        for row, (kind, variable) in enumerate(self.notify_about.items(), start=first_kind_row):
+            tk.Checkbutton(w, text=kind, variable=variable).grid(column=1, row=row, sticky=tk.W)
+
+        buttons_row = first_kind_row + len(kinds)
         tk.Button(w, text="Default settings (no save)", command=self.set_defaults).grid(
-            column=0, row=11, sticky=tk.W, padx=11, pady=11
+            column=0, row=buttons_row, sticky=tk.W, padx=11, pady=11
         )
         tk.Button(w, text="Close settings", command=self.window.destroy).grid(
-            column=0, row=11, sticky=tk.E, padx=10, pady=10
+            column=0, row=buttons_row, sticky=tk.E, padx=10, pady=10
         )
         tk.Button(w, text="Save settings", font=("Verdana", 9, "bold"), background="blue", command=self.save).grid(
-            column=1, row=11, sticky=tk.E, padx=9, pady=9
+            column=1, row=buttons_row, sticky=tk.E, padx=9, pady=9
         )
+        # Sized to its content (the font differs between systems), then centred.
+        w.update_idletasks()
+        center_window(w, w.winfo_reqwidth(), w.winfo_reqheight())
 
     def set_defaults(self) -> None:
         defaults = Settings()
@@ -459,6 +511,8 @@ class SettingsWindow:
         self.reset_after_manual.set(int(defaults.reset_timer_after_manual_check))
         self.confirm_exit.set(int(defaults.confirm_exit))
         self.start_with_system.set(0)
+        for variable in self.notify_about.values():
+            variable.set(1)
 
     def _autostart_enabled(self) -> bool:
         if self.app.autostart is None:
@@ -480,6 +534,15 @@ class SettingsWindow:
         self.autostart_was_enabled = wanted
 
     def save(self) -> None:
+        ignored = tuple(kind for kind, variable in self.notify_about.items() if not variable.get())
+        if len(ignored) == len(self.notify_about):
+            messagebox.showwarning(
+                "Warning!",
+                "Select at least one kind of decision to be notified about "
+                "(to stop the checks, turn off automatic checking).",
+                parent=self.window,
+            )
+            return
         interval, is_number = parse_interval(self.interval.get())
         if not is_number:
             messagebox.showwarning(
@@ -492,6 +555,7 @@ class SettingsWindow:
             interval_seconds=interval,
             reset_timer_after_manual_check=bool(self.reset_after_manual.get()),
             confirm_exit=bool(self.confirm_exit.get()),
+            ignored_decision_kinds=ignored,
         )
         try:
             self.app.apply_settings(settings)

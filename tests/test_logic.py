@@ -2,7 +2,15 @@ from datetime import date, datetime
 
 import pytest
 
-from check_gif.logic import Countdown, day_counter, download_url, entry_text, should_notify, status_text
+from check_gif.logic import (
+    Countdown,
+    day_counter,
+    download_url,
+    entry_text,
+    filter_warning,
+    should_notify,
+    status_text,
+)
 from check_gif.register import CheckResult, Decision, NewDecision, Product, Reason, Seen
 
 TODAY = date(2026, 12, 10)
@@ -138,3 +146,20 @@ class TestDownloadUrl:
 def test_entry_counts_days_from_the_check_not_from_the_clock() -> None:
     """A check at 23:59 whose window opens after midnight still says "today"."""
     assert "(1/1 today, found at 23:59)" in entry_text(new("A", 1, 1), TODAY, datetime(2026, 12, 10, 23, 59))
+
+
+class TestFilterWarning:
+    def test_no_warning_without_filter(self) -> None:
+        assert filter_warning(()) == ""
+
+    def test_lists_the_reported_kinds_only(self) -> None:
+        text = filter_warning(("Wstrzymanie reklam", "zakaz  WPROWADZANIA"))
+
+        assert "not all decisions are reported" in text
+        assert "Wycofanie z obrotu, Wstrzymanie w obrocie, Ponowne dopuszczenie do obrotu" in text
+        assert "Wstrzymanie reklam" not in text and "Zakaz wprowadzania" not in text
+
+    def test_only_an_unknown_kind_ignored_still_warns(self) -> None:
+        text = filter_warning(("Stary rodzaj",))
+
+        assert "Wstrzymanie reklam" in text
