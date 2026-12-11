@@ -134,9 +134,9 @@ def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -
     assert app.status_label.cget("text") == "No new messages"
 
 
-def test_seen_messages_are_remembered_after_restart(make_app, dialogs, root) -> None:
-    make_app(last_seen=LastSeen(TODAY, 2))
-    app = make_app()  # what a restart of the program reads from disk
+def test_seen_messages_are_remembered_after_restart(make_app, dialogs) -> None:
+    # last_seen.json as left on disk by the previous run, which reported both of today's messages.
+    app = make_app(last_seen=LastSeen(TODAY, 2))
     wait_for_check(app)
 
     assert dialogs.kinds() == []
