@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from check_gif import scraper
-from check_gif.scraper import CheckResult, LastSeen, ScrapeError
+from check_gif.scraper import CheckResult, Entry, LastSeen, NewEntry, ScrapeError
 from tests.conftest import TODAY
 from tests.fake_gif_server import FIXTURES, render
 
@@ -81,12 +81,12 @@ class TestSummarize:
     def test_first_run_counts_messages_from_today(self) -> None:
         result = scraper.summarize([TODAY, TODAY, YESTERDAY], TODAY)
 
-        assert result == CheckResult(new_messages=2, newest=LastSeen(TODAY, 2))
+        assert (result.new_messages, result.newest) == (2, LastSeen(TODAY, 2))
 
     def test_first_run_without_messages_today(self) -> None:
         result = scraper.summarize([YESTERDAY, date(2026, 11, 30)], TODAY)
 
-        assert result == CheckResult(new_messages=0, newest=LastSeen(YESTERDAY, 1))
+        assert (result.new_messages, result.newest) == (0, LastSeen(YESTERDAY, 1))
 
     def test_already_seen_messages_are_not_new(self) -> None:
         result = scraper.summarize([TODAY, TODAY, YESTERDAY], TODAY, LastSeen(TODAY, 2))
@@ -97,7 +97,7 @@ class TestSummarize:
         # Two were reported at 9:00, a third one appeared at 14:00.
         result = scraper.summarize([TODAY, TODAY, TODAY, YESTERDAY], TODAY, LastSeen(TODAY, 2))
 
-        assert result == CheckResult(new_messages=1, newest=LastSeen(TODAY, 3))
+        assert (result.new_messages, result.newest) == (1, LastSeen(TODAY, 3))
 
     def test_messages_published_while_the_computer_was_off_are_new(self) -> None:
         # Last seen on Friday; on Monday the Friday-evening and weekend announcements count too.
@@ -106,7 +106,7 @@ class TestSummarize:
 
         result = scraper.summarize(page, monday, LastSeen(friday, 1))
 
-        assert result == CheckResult(new_messages=3, newest=LastSeen(monday, 1))
+        assert (result.new_messages, result.newest) == (3, LastSeen(monday, 1))
 
     def test_removed_message_does_not_hide_a_new_one(self) -> None:
         # Of the 2 seen on the 10th one was removed, so the page shows 1; then one is added.
@@ -118,13 +118,76 @@ class TestSummarize:
 
         result = scraper.summarize([typo, TODAY, YESTERDAY], TODAY, LastSeen(YESTERDAY, 1))
 
-        assert result == CheckResult(new_messages=1, newest=LastSeen(TODAY, 1))
+        assert (result.new_messages, result.newest) == (1, LastSeen(TODAY, 1))
         assert scraper.summarize([typo], typo, LastSeen(TODAY, 1)).new_messages == 1
 
     def test_only_future_dates_keep_the_previous_marker(self) -> None:
         seen = LastSeen(YESTERDAY, 1)
 
-        assert scraper.summarize([date(2027, 1, 1)], TODAY, seen) == CheckResult(0, seen)
+        assert scraper.summarize([date(2027, 1, 1)], TODAY, seen) == CheckResult((), seen)
+
+
+class TestEntries:
+    def test_titles_come_from_the_named_column(self) -> None:
+        entries = scraper.extract_entries(fixture_html("gif_decisions.html"))
+
+        assert entries[:2] == [
+            Entry(TODAY, "Paracetamolum Testowe 500 mg, tabletki"),
+            Entry(TODAY, "Ibuprofenum Testowe 200 mg, kapsułki"),
+        ]
+
+    def test_title_column_found_by_header_and_whitespace_normalised(self) -> None:
+        page = """<table>
+            <tr><th>Data publikacji</th><th>Lp.</th><th>Tytuł komunikatu</th></tr>
+            <tr><td>2026-12-10</td><td>1</td><td>  Komunikat
+                 w sprawie <b>X</b> </td></tr>
+        </table>"""
+
+        assert scraper.extract_entries(page, column=1) == [Entry(TODAY, "Komunikat w sprawie X")]
+
+    def test_without_header_the_default_title_column_is_used(self) -> None:
+        page = "<table><tr><td>1</td><td>Produkt A</td><td>2026-12-10</td></tr></table>"
+
+        assert scraper.extract_entries(page) == [Entry(TODAY, "Produkt A")]
+
+    def test_row_too_short_for_a_title_gets_an_empty_one(self) -> None:
+        page = "<table><tr><td>2026-12-10</td></tr></table>"
+
+        assert scraper.extract_entries(page, column=1) == [Entry(TODAY, "")]
+
+
+class TestNumberingWithinTheDay:
+    PAGE_NEWEST_FIRST = [Entry(TODAY, "C"), Entry(TODAY, "B"), Entry(TODAY, "A"), Entry(YESTERDAY, "Z")]
+
+    def test_newest_first_page(self) -> None:
+        result = scraper.summarize(self.PAGE_NEWEST_FIRST, TODAY)
+
+        assert result.new_entries == (
+            NewEntry(Entry(TODAY, "C"), 3, 3),
+            NewEntry(Entry(TODAY, "B"), 2, 3),
+            NewEntry(Entry(TODAY, "A"), 1, 3),
+        )
+
+    def test_oldest_first_page_gives_the_same_result(self) -> None:
+        oldest_first = self.PAGE_NEWEST_FIRST[::-1]
+
+        assert scraper.summarize(oldest_first, TODAY) == scraper.summarize(self.PAGE_NEWEST_FIRST, TODAY)
+
+    def test_only_the_added_one_is_listed_with_its_number(self) -> None:
+        # A and B were reported in the morning; C came later and is the 3rd of 3 today.
+        result = scraper.summarize(self.PAGE_NEWEST_FIRST, TODAY, LastSeen(TODAY, 2))
+
+        assert result.new_entries == (NewEntry(Entry(TODAY, "C"), 3, 3),)
+
+    def test_older_days_are_numbered_within_their_own_day(self) -> None:
+        result = scraper.summarize(self.PAGE_NEWEST_FIRST, TODAY, LastSeen(date(2026, 12, 1), 1))
+
+        assert [(n.entry.title, n.number, n.of_day) for n in result.new_entries] == [
+            ("C", 3, 3),
+            ("B", 2, 3),
+            ("A", 1, 3),
+            ("Z", 1, 1),
+        ]
 
 
 class TestAgainstFakeGifServer:
@@ -133,14 +196,26 @@ class TestAgainstFakeGifServer:
     def test_new_messages_today(self, fake_gif) -> None:
         result = scraper.check_for_new_messages(TODAY, fake_gif.url("gif_decisions.html"))
 
-        assert result == CheckResult(new_messages=2, newest=LastSeen(TODAY, 2))
+        assert (result.new_messages, result.newest) == (2, LastSeen(TODAY, 2))
+        assert [(n.entry.title, n.number, n.of_day) for n in result.new_entries] == [
+            ("Paracetamolum Testowe 500 mg, tabletki", 2, 2),
+            ("Ibuprofenum Testowe 200 mg, kapsułki", 1, 2),
+        ]
+
+    def test_records_when_the_page_was_checked(self, fake_gif) -> None:
+        from datetime import datetime
+
+        before = datetime.now()
+        result = scraper.check_for_new_messages(TODAY, fake_gif.url("gif_decisions.html"))
+
+        assert before <= result.checked_at <= datetime.now()
 
     def test_no_new_messages_next_day_when_already_seen(self, fake_gif) -> None:
         tomorrow = date(2026, 12, 11)
 
         result = scraper.check_for_new_messages(tomorrow, fake_gif.url("gif_decisions.html"), LastSeen(TODAY, 2))
 
-        assert result == CheckResult(new_messages=0, newest=LastSeen(TODAY, 2))
+        assert (result.new_messages, result.newest) == (0, LastSeen(TODAY, 2))
 
     def test_sends_user_agent(self, fake_gif, monkeypatch) -> None:
         import requests

@@ -14,7 +14,7 @@ from pathlib import Path
 from tkinter import messagebox
 
 from check_gif import autostart, paths, scraper
-from check_gif.logic import Countdown, should_notify, status_text
+from check_gif.logic import Countdown, notification_text, should_notify, status_text
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
     MAX_INTERVAL_SECONDS,
@@ -237,9 +237,7 @@ class CheckGifApp:
         # runs while the dialog is open must not report the same announcements again.
         self._remember_seen(result)
         if notify and messagebox.askyesno(
-            "New messages in GIF",
-            "Check new information in Główny Inspektorat Farmaceutyczny (GIF). Open the GIF page with messages?",
-            parent=self.root,
+            "New messages in GIF", notification_text(result, date.today()), parent=self.root
         ):
             webbrowser.open(self.url)
 

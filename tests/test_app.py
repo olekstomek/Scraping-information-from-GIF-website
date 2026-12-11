@@ -6,6 +6,7 @@ Without a display they are skipped.
 
 import contextlib
 import gc
+import re
 import time
 from collections.abc import Callable, Iterator
 from datetime import date
@@ -30,10 +31,12 @@ class Dialogs:
     def __init__(self, answer_yes: bool = True) -> None:
         self.answer_yes = answer_yes
         self.calls: list[tuple[str, str]] = []
+        self.messages: list[str] = []
 
     def factory(self, kind: str, answer: object = None) -> Callable[..., object]:
         def dialog(title: str, message: str, **_: object) -> object:
             self.calls.append((kind, title))
+            self.messages.append(message)
             return self.answer_yes if answer is None else answer
 
         return dialog
@@ -128,6 +131,10 @@ def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, o
     assert app.status_label.cget("text") == "2 new messages on GIF website!"
     assert dialogs.kinds() == ["askyesno"]
     assert opened_urls == [app.url]
+    message = dialogs.messages[0]
+    assert re.search(r"• Paracetamolum Testowe 500 mg, tabletki\n   \(2/2 today, found at \d\d:\d\d\)", message)
+    assert re.search(r"• Ibuprofenum Testowe 200 mg, kapsułki\n   \(1/2 today, found at \d\d:\d\d\)", message)
+    assert message.index("Paracetamolum") < message.index("Ibuprofenum")
 
 
 def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -> None:
