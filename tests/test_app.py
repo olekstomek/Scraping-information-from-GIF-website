@@ -9,7 +9,6 @@ import gc
 import re
 import time
 from collections.abc import Callable, Iterator
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -20,9 +19,9 @@ tk = pytest.importorskip("tkinter")
 
 from check_gif import app as app_module  # noqa: E402
 from check_gif.app import CheckGifApp  # noqa: E402
-from check_gif.scraper import LastSeen  # noqa: E402
+from check_gif.register import LastSeen, Seen  # noqa: E402
 from check_gif.settings import Settings, load_settings, save_settings  # noqa: E402
-from check_gif.state import load_last_seen, save_last_seen  # noqa: E402
+from check_gif.state import load_seen, save_seen  # noqa: E402
 
 
 class Dialogs:
@@ -106,17 +105,26 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
     monkeypatch.setattr(app_module, "date", FixedDate)
 
     def factory(
-        page: str = "gif_decisions.html",
+        page: str = "register.xml",
         settings: Settings | None = None,
-        last_seen: LastSeen | None = None,
+        last_seen: Seen | LastSeen | str | None = None,
         system_autostart: object = None,
     ) -> CheckGifApp:
         settings_file = tmp_path / "settings.json"
         if settings is not None:
             save_settings(settings_file, settings)
-        if last_seen is not None:
-            save_last_seen(tmp_path / "last_seen.json", last_seen)
-        return CheckGifApp(root, settings_file, url=fake_gif.url(page), system_autostart=system_autostart)
+        state_file = tmp_path / "last_seen.json"
+        if isinstance(last_seen, Seen):
+            save_seen(state_file, last_seen)
+        elif last_seen is not None:  # a file left by an older version
+            state_file.write_text(last_seen, encoding="utf-8")
+        return CheckGifApp(
+            root,
+            settings_file,
+            url=fake_gif.url(page),
+            page_url="https://rdg.example/",
+            system_autostart=system_autostart,
+        )
 
     return factory
 
@@ -140,19 +148,25 @@ def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, o
 
     wait_for_check(app)
 
-    assert app.status_label.cget("text") == "2 new messages on GIF website!"
+    assert app.status_label.cget("text") == "3 new messages on GIF website!"
     assert dialogs.kinds() == ["askyesno"]
-    assert opened_urls == [app.url]
+    assert opened_urls == ["https://rdg.example/"]
     message = dialogs.messages[0]
-    assert re.search(r"• Paracetamolum Testowe 500 mg, tabletki\n   \(2/2 today, found at \d\d:\d\d\)", message)
-    assert re.search(r"• Ibuprofenum Testowe 200 mg, kapsułki\n   \(1/2 today, found at \d\d:\d\d\)", message)
-    assert message.index("Paracetamolum") < message.index("Ibuprofenum")
+    assert re.search(
+        r"• Slow-Mag B6 535 mg \+ 5 mg, Tabletki dojelitowe\n"
+        r"   Wycofanie z obrotu, Zakaz wprowadzania · 71/WC/ZW/2026 · ETHIFARM Sp\. z o\.o\. Spółka Komandytowa\n"
+        r"   \(3/3 today, found at \d\d:\d\d\)",
+        message,
+    )
+    assert re.search(r"   Zakaz wprowadzania · 70/WC/ZW/2026 · .*\n   \(2/3 today, found at \d\d:\d\d\)", message)
+    assert re.search(r"   Wycofanie z obrotu · 70/WC/ZW/2026 · .*\n   \(1/3 today, found at \d\d:\d\d\)", message)
+    assert "FLUCINAR" not in message
 
 
 def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -> None:
     app = make_app()
     wait_for_check(app)
-    assert load_last_seen(tmp_path / "last_seen.json") == LastSeen(TODAY, 2)
+    assert len(load_seen(tmp_path / "last_seen.json").keys) == 6
 
     app.start_check(manual=False)
     pump_until(app.root, lambda: app._pending is None)
@@ -164,21 +178,61 @@ def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -
 
 
 def test_seen_messages_are_remembered_after_restart(make_app, dialogs) -> None:
-    # last_seen.json as left on disk by the previous run, which reported both of today's messages.
-    app = make_app(last_seen=LastSeen(TODAY, 2))
+    # last_seen.json as left on disk by the previous run, which reported today's decisions.
+    first = make_app()
+    wait_for_check(first)
+    seen = first.seen
+    dialogs.calls.clear()
+
+    app = make_app(last_seen=seen)
     wait_for_check(app)
 
     assert dialogs.kinds() == []
     assert app.status_label.cget("text") == "No new messages"
 
 
-def test_messages_published_since_last_seen_are_reported(make_app, dialogs) -> None:
-    # The page has 2 from today and 1 from yesterday; the user last saw yesterday's one.
-    app = make_app(last_seen=LastSeen(date(2026, 12, 9), 1))
+def test_decisions_published_since_the_last_check_are_reported(make_app, dialogs) -> None:
+    # The user has seen everything except yesterday's decision and one of today's.
+    seen = Seen(
+        frozenset(
+            {
+                "E28E709B-7DFD-444E-99B2-3FAB8F852773",
+                "0476A61D-C72D-4875-89A6-543C51A82B34",
+                "FA1E89D8-5FFD-4CD4-BA5E-246EAEDDDF65",
+                "11111111-2222-3333-4444-555555555555",
+            }
+        )
+    )
+    app = make_app(last_seen=seen)
     wait_for_check(app)
 
     assert app.status_label.cget("text") == "2 new messages on GIF website!"
     assert dialogs.kinds() == ["askyesno"]
+    assert "(1/1 yesterday" in dialogs.messages[0]
+    assert "Esotkaleno 5 mg, Tabletki" in dialogs.messages[0]
+
+
+def test_marker_of_the_html_version_is_migrated(make_app, dialogs, tmp_path) -> None:
+    """After the update the first check reports only what is newer than the old marker."""
+    app = make_app(last_seen='{"version": 1, "latest_date": "2026-12-10", "count": 2}\n')
+    wait_for_check(app)
+
+    assert app.status_label.cget("text") == "1 new message on GIF website!"
+    assert "Slow-Mag B6" in dialogs.messages[0]
+    assert load_seen(tmp_path / "last_seen.json") == app.seen
+    assert len(app.seen.keys) == 6
+
+
+def test_unchanged_register_is_not_downloaded_again(make_app, dialogs, fake_gif) -> None:
+    app = make_app()
+    wait_for_check(app)
+
+    app.manual_check()
+    pump_until(app.root, lambda: app._pending is None)
+
+    assert fake_gif.requests[-1][1].get("If-None-Match") == app.validators.etag
+    assert dialogs.kinds() == ["askyesno"]
+    assert app.status_label.cget("text") == "No new messages"
 
 
 def test_failed_automatic_check_shows_status_without_dialog(make_app, dialogs) -> None:
@@ -191,7 +245,7 @@ def test_failed_automatic_check_shows_status_without_dialog(make_app, dialogs) -
 
 
 def test_failed_manual_check_shows_error_dialog(make_app, dialogs) -> None:
-    app = make_app(page="no_table.html")
+    app = make_app(page="maintenance.html")
     wait_for_check(app)
 
     app.manual_check()
@@ -410,7 +464,7 @@ def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeyp
     def broken(*_: object) -> None:
         raise RuntimeError("bug")
 
-    monkeypatch.setattr(app_module.scraper, "check_for_new_messages", broken)
+    monkeypatch.setattr(app_module.register, "check_for_new_messages", broken)
     app.manual_check()
     pump_until(app.root, lambda: app._pending is None)
 

@@ -1,21 +1,24 @@
 from datetime import date, datetime
 
 from check_gif.logic import MAX_LISTED, Countdown, day_counter, notification_text, should_notify, status_text
-from check_gif.scraper import CheckResult, Entry, LastSeen, NewEntry
+from check_gif.register import CheckResult, Decision, NewDecision, Product, Reason, Seen
 
 TODAY = date(2026, 12, 10)
 
 
-def new(title: str, number: int, of_day: int, day: date = TODAY) -> NewEntry:
-    return NewEntry(Entry(day, title), number, of_day)
+def new(title: str, number: int, of_day: int, day: date = TODAY, **details: str) -> NewDecision:
+    reason = Reason(details.get("kind", ""), (Product(title, holder=details.get("holder", "")),) if title else ())
+    return NewDecision(
+        Decision(f"{title}-{number}", day, details.get("decision_number", ""), (reason,)), number, of_day
+    )
 
 
-def result_with(*entries: NewEntry) -> CheckResult:
-    return CheckResult(new_entries=entries, newest=LastSeen(TODAY, len(entries)))
+def result_with(*decisions: NewDecision) -> CheckResult:
+    return CheckResult(new_decisions=decisions, seen=Seen(frozenset(n.decision.key for n in decisions)))
 
 
 NEW = result_with(new("B", 2, 2), new("A", 1, 2))
-NONE = CheckResult(new_entries=(), newest=LastSeen(date(2026, 12, 9), 1))
+NONE = CheckResult(new_decisions=(), seen=Seen(frozenset({"X"})))
 
 
 class TestCountdown:
@@ -73,37 +76,45 @@ class TestDayCounter:
 
 
 class TestNotificationText:
-    def test_lists_titles_newest_first_with_counter_underneath(self) -> None:
-        text = notification_text(NEW, TODAY)
+    def test_lists_decisions_newest_first_with_details_and_counter_underneath(self) -> None:
+        result = result_with(
+            new("Slow-Mag B6", 2, 2, kind="Wycofanie z obrotu", decision_number="71/WC/ZW/2026", holder="ETHIFARM"),
+            new("A", 1, 2),
+        )
+
+        text = notification_text(result, TODAY)
 
         assert text == (
-            "New information on the website of Główny Inspektorat Farmaceutyczny (GIF):\n"
+            "New decisions in the register of Główny Inspektorat Farmaceutyczny (GIF):\n"
             "\n"
-            "• B\n"
+            "• Slow-Mag B6\n"
+            "   Wycofanie z obrotu · 71/WC/ZW/2026 · ETHIFARM\n"
             "   (2/2 today)\n"
             "\n"
             "• A\n"
             "   (1/2 today)\n"
             "\n"
-            "Open the GIF page with messages?"
+            "Open the GIF register page?"
         )
 
     def test_every_entry_shows_when_the_check_found_it(self) -> None:
-        result = CheckResult(NEW.new_entries, NEW.newest, checked_at=datetime(2026, 12, 10, 7, 5))
+        result = CheckResult(NEW.new_decisions, NEW.seen, checked_at=datetime(2026, 12, 10, 7, 5))
 
         text = notification_text(result, TODAY)
 
         assert "• B\n   (2/2 today, found at 07:05)" in text
         assert "• A\n   (1/2 today, found at 07:05)" in text
 
-    def test_missing_title(self) -> None:
-        assert "• (no title)\n   (1/1 today)" in notification_text(result_with(new("", 1, 1)), TODAY)
+    def test_missing_product(self) -> None:
+        assert "• (no product name)\n   (1/1 today)" in notification_text(result_with(new("", 1, 1)), TODAY)
 
-    def test_long_title_is_shortened(self) -> None:
-        text = notification_text(result_with(new("x" * 500, 1, 1)), TODAY)
+    def test_long_title_and_details_are_shortened(self) -> None:
+        text = notification_text(result_with(new("x" * 500, 1, 1, holder="y" * 500)), TODAY)
 
         assert "x" * 199 + "…" in text
         assert "x" * 200 not in text
+        assert "y" * 200 not in text
+        assert "…\n   (1/1 today)" in text
 
     def test_long_list_is_cut(self) -> None:
         many = result_with(*(new(f"T{n}", n, 15) for n in range(15, 0, -1)))
@@ -117,7 +128,8 @@ class TestNotificationText:
 
 def test_dialog_counts_days_from_the_check_not_from_the_clock() -> None:
     """A check at 23:59 whose dialog opens after midnight still says "today"."""
-    entry = NewEntry(Entry(TODAY, "A"), 1, 1)
-    result = CheckResult((entry,), LastSeen(TODAY, 1), checked_at=datetime(2026, 12, 10, 23, 59), today=TODAY)
+    result = CheckResult(
+        (new("A", 1, 1),), Seen(frozenset({"A-1"})), checked_at=datetime(2026, 12, 10, 23, 59), today=TODAY
+    )
 
     assert "(1/1 today, found at 23:59)" in notification_text(result)

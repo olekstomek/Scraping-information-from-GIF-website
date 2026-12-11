@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 from tkinter import messagebox
 
-from check_gif import autostart, paths, scraper
+from check_gif import autostart, paths, register
 from check_gif.logic import Countdown, notification_text, should_notify, status_text
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
@@ -24,7 +24,7 @@ from check_gif.settings import (
     parse_interval,
     save_settings,
 )
-from check_gif.state import load_last_seen, save_last_seen
+from check_gif.state import load_seen, save_seen
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +81,8 @@ class CheckGifApp:
         self,
         root: tk.Tk,
         settings_file: Path,
-        url: str = scraper.URL,
+        url: str = register.URL,
+        page_url: str = register.PAGE_URL,
         state_file: Path | None = None,
         legacy_settings_files: tuple[Path, ...] = (),
         system_autostart: autostart.Autostart | None = None,
@@ -92,11 +93,15 @@ class CheckGifApp:
         self.settings_file = settings_file
         self.state_file = state_file or settings_file.with_name(paths.STATE_FILE)
         self.url = url
+        self.page_url = page_url
         self.settings = load_settings(settings_file, legacy_settings_files)
         self.countdown = Countdown(self.settings.interval_seconds)
-        self.last_seen = load_last_seen(self.state_file)
+        self.seen = load_seen(self.state_file)
+        # ETag / Last-Modified of the last download, so an unchanged register is not downloaded again.
+        # Kept in memory only: after a restart the first check downloads the whole file.
+        self.validators: register.Validators | None = None
         self.settings_window: SettingsWindow | None = None
-        self._pending: Future[scraper.CheckResult] | None = None
+        self._pending: Future[register.CheckResult] | None = None
 
         root.title("Check_GIF")
         center_window(root, self.WIDTH, self.HEIGHT)
@@ -141,8 +146,8 @@ class CheckGifApp:
     def about(self) -> None:
         messagebox.showinfo(
             "Information",
-            "The program checks messages on the GIF website (Main Pharmaceutical Inspectorate) "
-            f"and informs about new messages.\nSource code: {REPOSITORY_URL}",
+            "The program checks the register of decisions of GIF (Main Pharmaceutical Inspectorate) "
+            f"and informs about new decisions.\nSource code: {REPOSITORY_URL}",
             parent=self.root,
         )
 
@@ -185,6 +190,16 @@ class CheckGifApp:
             )
 
     # --- checking ---------------------------------------------------------
+    @staticmethod
+    def _check(
+        today: date,
+        url: str,
+        seen: register.Seen | register.LastSeen | None,
+        validators: register.Validators | None,
+    ) -> register.CheckResult:
+        # Looked up at call time, so tests can replace register.check_for_new_messages.
+        return register.check_for_new_messages(today, url, seen, validators=validators)
+
     def manual_check(self) -> None:
         if self.settings.reset_timer_after_manual_check:
             self.countdown.reset()
@@ -194,7 +209,7 @@ class CheckGifApp:
         """Run the HTTP request in a worker thread so the window never freezes."""
         if self._pending is not None:
             return
-        self._pending = run_in_daemon_thread(scraper.check_for_new_messages, date.today(), self.url, self.last_seen)
+        self._pending = run_in_daemon_thread(self._check, date.today(), self.url, self.seen, self.validators)
         self.check_button.config(state=tk.DISABLED)
         self._update_countdown_label()
         self.root.after(POLL_MS, self._poll_check, manual)
@@ -212,7 +227,7 @@ class CheckGifApp:
         self._update_countdown_label()
         try:
             result = future.result()
-        except scraper.ScrapeError as exc:
+        except register.RegisterError as exc:
             self._on_check_failed(exc, manual)
         except Exception as exc:
             # A bug must not leave the old "No new messages" on screen next to a fresh check time.
@@ -230,21 +245,22 @@ class CheckGifApp:
                 "Error", f"Problem with downloading information from the site:\n{error}", parent=self.root
             )
 
-    def _on_check_succeeded(self, result: scraper.CheckResult, manual: bool) -> None:
+    def _on_check_succeeded(self, result: register.CheckResult, manual: bool) -> None:
         self.status_label.config(text=status_text(result), fg="black")
         notify = should_notify(result)
-        # Remember what the page shows now before the (modal) dialog: an automatic check that
-        # runs while the dialog is open must not report the same announcements again.
+        # Remember what the register holds now before the (modal) dialog: an automatic check that
+        # runs while the dialog is open must not report the same decisions again.
         self._remember_seen(result)
         if notify and messagebox.askyesno("New messages in GIF", notification_text(result), parent=self.root):
-            webbrowser.open(self.url)
+            webbrowser.open(self.page_url)
 
-    def _remember_seen(self, result: scraper.CheckResult) -> None:
-        if result.newest is None or result.newest == self.last_seen:
+    def _remember_seen(self, result: register.CheckResult) -> None:
+        self.validators = result.validators
+        if not isinstance(result.seen, register.Seen) or result.seen == self.seen:
             return
-        self.last_seen = result.newest
+        self.seen = result.seen
         try:
-            save_last_seen(self.state_file, result.newest)
+            save_seen(self.state_file, result.seen)
         except OSError as exc:
             # Not fatal: the app still remembers it until it is closed.
             log.error("Cannot write %s: %s", self.state_file, exc)

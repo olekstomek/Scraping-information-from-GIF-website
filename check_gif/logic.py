@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from check_gif.scraper import CheckResult, NewEntry
+from check_gif.register import CheckResult, NewDecision
 
 
 class Countdown:
@@ -33,9 +33,9 @@ class Countdown:
 def should_notify(result: CheckResult) -> bool:
     """Decide whether to show the "open the GIF page?" dialog.
 
-    ``new_messages`` already counts only announcements the user has not been told
-    about (see ``scraper.summarize``), so the dialog is shown exactly once for each
-    new announcement, during automatic and manual checks alike, and never repeats
+    ``new_messages`` already counts only decisions the user has not been told
+    about (see ``register.summarize``), so the dialog is shown exactly once for each
+    new decision, during automatic and manual checks alike, and never repeats
     every few minutes for the same ones.
     """
     return result.new_messages > 0
@@ -54,10 +54,10 @@ MAX_LISTED = 10
 MAX_TITLE_LENGTH = 200
 
 
-def day_counter(new_entry: NewEntry, today: date, found_at: datetime | None = None) -> str:
-    """E.g. "(2/3 today, found at 18:09)": the 2nd of 3 announcements published today,
+def day_counter(new_decision: NewDecision, today: date, found_at: datetime | None = None) -> str:
+    """E.g. "(2/3 today, found at 18:09)": the 2nd of 3 decisions published today,
     found by the check at 18:09."""
-    day = new_entry.entry.published
+    day = new_decision.decision.issued
     if day == today:
         when = "today"
     elif day == today - timedelta(days=1):
@@ -65,23 +65,35 @@ def day_counter(new_entry: NewEntry, today: date, found_at: datetime | None = No
     else:
         when = f"on {day.isoformat()}"
     found = f", found at {found_at:%H:%M}" if found_at is not None else ""
-    return f"({new_entry.number}/{new_entry.of_day} {when}{found})"
+    return f"({new_decision.number}/{new_decision.of_day} {when}{found})"
+
+
+def _shorten(text: str) -> str:
+    if len(text) > MAX_TITLE_LENGTH:
+        return text[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
+    return text
 
 
 def notification_text(result: CheckResult, today: date | None = None) -> str:
-    """Text of the "open the GIF page?" dialog: the title of every new announcement, newest
-    first, with its counter for that day and the time of the check that found it underneath.
+    """Text of the "open the GIF page?" dialog: every new decision, newest first, as::
 
-    ``today`` defaults to the day the check judged by (``result.today``)."""
+        • <products>
+           <kinds of decision> · <decision number> · <marketing authorisation holder>
+           (<counter for that day>, found at <time of the check>)
+
+    A decision with several reasons (e.g. withdrawal and a ban on placing on the market of
+    the same product) is one item. ``today`` defaults to the day the check judged by
+    (``result.today``)."""
     today = today or result.today or date.today()
-    lines = ["New information on the website of Główny Inspektorat Farmaceutyczny (GIF):", ""]
-    for new_entry in result.new_entries[:MAX_LISTED]:
-        title = new_entry.entry.title or "(no title)"
-        if len(title) > MAX_TITLE_LENGTH:
-            title = title[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
-        lines += [f"• {title}", f"   {day_counter(new_entry, today, result.checked_at)}", ""]
+    lines = ["New decisions in the register of Główny Inspektorat Farmaceutyczny (GIF):", ""]
+    for new_decision in result.new_decisions[:MAX_LISTED]:
+        decision = new_decision.decision
+        lines.append(f"• {_shorten(decision.title or '(no product name)')}")
+        if decision.details:
+            lines.append(f"   {_shorten(decision.details)}")
+        lines += [f"   {day_counter(new_decision, today, result.checked_at)}", ""]
     hidden = result.new_messages - MAX_LISTED
     if hidden > 0:
         lines += [f"… and {hidden} more.", ""]
-    lines.append("Open the GIF page with messages?")
+    lines.append("Open the GIF register page?")
     return "\n".join(lines)

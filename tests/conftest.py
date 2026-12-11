@@ -26,7 +26,7 @@ def no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail loudly if any test tries to reach a host other than the local fake server.
 
     Both the DNS lookup and the connection are blocked: guarding ``connect`` alone
-    would still let a test send a DNS query for e.g. rdg.rejestrymedyczne.csioz.gov.pl.
+    would still let a test send a DNS query for e.g. rdg.ezdrowie.gov.pl.
     Proxy variables are removed too: with HTTPS_PROXY set, requests connects to the
     proxy (which may be on localhost) and the proxy would reach the real site.
     """

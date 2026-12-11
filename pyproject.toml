@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "check-gif"
-version = "2.1.0"
+version = "2.2.0"
 description = "Checks the GIF (Main Pharmaceutical Inspectorate) website and informs about new messages."
 readme = "README.md"
 license = "MIT"
