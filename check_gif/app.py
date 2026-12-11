@@ -106,7 +106,7 @@ class CheckGifApp:
         self.status_label.pack()
         self.last_check_label = tk.Label(root, text="Last check new information: -", font=("Helvetica", 9))
         self.last_check_label.pack()
-        self.check_icon = tk.PhotoImage(file=str(resource_dir() / "check_icon.png"))
+        self.check_icon = tk.PhotoImage(master=root, file=str(resource_dir() / "check_icon.png"))
         self.check_button = tk.Button(
             root,
             text="Check new communicates",
