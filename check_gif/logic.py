@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 from check_gif.scraper import CheckResult
 
 
@@ -30,15 +28,15 @@ class Countdown:
         self.remaining = self.interval
 
 
-def should_notify(result: CheckResult, today: date, *, manual: bool, last_notified: date | None) -> bool:
+def should_notify(result: CheckResult) -> bool:
     """Decide whether to show the "open the GIF page?" dialog.
 
-    A manual check always reports new messages. An automatic check reports them
-    only once per day, otherwise the dialog would pop up every few minutes.
+    ``new_messages`` already counts only announcements the user has not been told
+    about (see ``scraper.summarize``), so the dialog is shown exactly once for each
+    new announcement, during automatic and manual checks alike, and never repeats
+    every few minutes for the same ones.
     """
-    if result.new_messages == 0:
-        return False
-    return manual or last_notified != today
+    return result.new_messages > 0
 
 
 def status_text(result: CheckResult) -> str:

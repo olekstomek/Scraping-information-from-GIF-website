@@ -7,6 +7,7 @@ one column contains the publication date of each announcement.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -31,9 +32,19 @@ class ScrapeError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class LastSeen:
+    """The newest announcement already reported: its date and how many rows had that date."""
+
+    latest_date: date
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class CheckResult:
     new_messages: int
-    latest_date: date
+    # What the page shows now; becomes the new LastSeen once the result has been reported.
+    # None only when the page has no announcement dated today or earlier.
+    newest: LastSeen | None
 
 
 def fetch_page(
@@ -56,9 +67,9 @@ def fetch_page(
 
 
 def parse_date(text: str) -> date | None:
-    text = text.strip()
-    # Cells sometimes contain a time as well, e.g. "2026-12-10 14:03".
-    candidate = text.split()[0] if text else ""
+    # Cells sometimes contain a time as well, e.g. "2026-12-10 14:03" or ISO "2026-12-10T14:03",
+    # and Polish pages like to append "r." (rok), e.g. "10.12.2026 r." or "10.12.2026r.".
+    candidate = re.split(r"[\sT]", text.strip(), maxsplit=1)[0].removesuffix("r.")
     for fmt in DATE_FORMATS:
         try:
             return datetime.strptime(candidate, fmt).date()
@@ -99,17 +110,39 @@ def extract_publication_dates(content: bytes | str, column: int = DATE_COLUMN) -
     return dates
 
 
-def summarize(dates: Iterable[date], today: date) -> CheckResult:
-    dates = list(dates)
-    return CheckResult(new_messages=sum(d == today for d in dates), latest_date=max(dates))
+def summarize(dates: Iterable[date], today: date, seen: LastSeen | None = None) -> CheckResult:
+    """Count the announcements the user has not been told about yet.
+
+    * ``seen`` is None (first run): announcements dated today are new, as before.
+    * otherwise: everything dated after ``seen.latest_date`` is new, plus rows
+      added later to that same day (more rows with that date than ``seen.count``).
+      So announcements published while the computer was off are not lost, and a
+      third announcement at 14:00 is reported even if two were reported at 9:00.
+
+    Rows dated in the future (a typo on the page) are ignored until their day comes,
+    otherwise they would hide every real announcement published before that date.
+    """
+    published = [d for d in dates if d <= today]
+    if not published:
+        return CheckResult(new_messages=0, newest=seen)
+    latest = max(published)
+    newest = LastSeen(latest, published.count(latest))
+    if seen is None:
+        new_messages = published.count(today)
+    else:
+        newer = sum(d > seen.latest_date for d in published)
+        added_to_same_day = max(0, published.count(seen.latest_date) - seen.count)
+        new_messages = newer + added_to_same_day
+    return CheckResult(new_messages=new_messages, newest=newest)
 
 
 def check_for_new_messages(
     today: date,
     url: str = URL,
+    seen: LastSeen | None = None,
     *,
     session: requests.Session | None = None,
     timeout: float | tuple[float, float] = TIMEOUT,
 ) -> CheckResult:
     content = fetch_page(url, session=session, timeout=timeout)
-    return summarize(extract_publication_dates(content), today)
+    return summarize(extract_publication_dates(content), today, seen)

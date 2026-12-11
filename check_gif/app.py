@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import sys
 import threading
 import time
 import tkinter as tk
@@ -15,17 +13,18 @@ from datetime import date
 from pathlib import Path
 from tkinter import messagebox
 
-from check_gif import scraper
+from check_gif import paths, scraper
 from check_gif.logic import Countdown, should_notify, status_text
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
     MAX_INTERVAL_SECONDS,
     MIN_INTERVAL_SECONDS,
     Settings,
-    clamp_interval,
     load_settings,
+    parse_interval,
     save_settings,
 )
+from check_gif.state import load_last_seen, save_last_seen
 
 log = logging.getLogger(__name__)
 
@@ -33,32 +32,10 @@ POLL_MS = 100
 REPOSITORY_URL = "https://github.com/olekstomek/Scraping-information-from-GIF-website"
 
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
-
-
 def resource_dir() -> Path:
     """Icons are package data, so they are found from a source checkout, after
     ``pip install`` and in a PyInstaller bundle (``--add-data check_gif/resources:check_gif/resources``)."""
     return Path(__file__).resolve().parent / "resources"
-
-
-def settings_path() -> Path:
-    """Where the settings file lives (never the current working directory).
-
-    * frozen executable: next to the .exe, as in the original application,
-    * source checkout (``python script.py``): next to ``script.py``,
-    * installed with pip (``check-gif`` command): the user's config directory,
-      because site-packages may be read-only and is wiped on reinstall.
-    """
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / "settings"
-    if (PROJECT_DIR / "script.py").is_file():
-        return PROJECT_DIR / "settings"
-    if sys.platform == "win32" and os.environ.get("APPDATA"):
-        base = Path(os.environ["APPDATA"])
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "check_gif" / "settings"
 
 
 def run_in_daemon_thread[T](function: Callable[..., T], *args: object) -> Future[T]:
@@ -100,13 +77,21 @@ class CheckGifApp:
     WIDTH = 420
     HEIGHT = 150
 
-    def __init__(self, root: tk.Tk, settings_file: Path, url: str = scraper.URL) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        settings_file: Path,
+        url: str = scraper.URL,
+        state_file: Path | None = None,
+        legacy_settings_files: tuple[Path, ...] = (),
+    ) -> None:
         self.root = root
         self.settings_file = settings_file
+        self.state_file = state_file or settings_file.with_name(paths.STATE_FILE)
         self.url = url
-        self.settings = load_settings(settings_file)
+        self.settings = load_settings(settings_file, legacy_settings_files)
         self.countdown = Countdown(self.settings.interval_seconds)
-        self.last_notified: date | None = None
+        self.last_seen = load_last_seen(self.state_file)
         self.settings_window: SettingsWindow | None = None
         self._pending: Future[scraper.CheckResult] | None = None
 
@@ -121,7 +106,7 @@ class CheckGifApp:
         self.status_label.pack()
         self.last_check_label = tk.Label(root, text="Last check new information: -", font=("Helvetica", 9))
         self.last_check_label.pack()
-        self.check_icon = tk.PhotoImage(file=str(resource_dir() / "check_icon.png"))
+        self.check_icon = tk.PhotoImage(master=root, file=str(resource_dir() / "check_icon.png"))
         self.check_button = tk.Button(
             root,
             text="Check new communicates",
@@ -165,9 +150,11 @@ class CheckGifApp:
         self.settings_window = SettingsWindow(self)
 
     def apply_settings(self, settings: Settings) -> None:
+        # Save first: if it fails (OSError), the running app must keep the old settings,
+        # because the user is told that nothing was saved.
+        save_settings(self.settings_file, settings)
         self.settings = settings
         self.countdown.interval = settings.interval_seconds
-        save_settings(self.settings_file, settings)
         self._update_countdown_label()
 
     def confirm_quit(self) -> None:
@@ -204,7 +191,7 @@ class CheckGifApp:
         """Run the HTTP request in a worker thread so the window never freezes."""
         if self._pending is not None:
             return
-        self._pending = run_in_daemon_thread(scraper.check_for_new_messages, date.today(), self.url)
+        self._pending = run_in_daemon_thread(scraper.check_for_new_messages, date.today(), self.url, self.last_seen)
         self.check_button.config(state=tk.DISABLED)
         self._update_countdown_label()
         self.root.after(POLL_MS, self._poll_check, manual)
@@ -241,16 +228,27 @@ class CheckGifApp:
             )
 
     def _on_check_succeeded(self, result: scraper.CheckResult, manual: bool) -> None:
-        today = date.today()
         self.status_label.config(text=status_text(result), fg="black")
-        if should_notify(result, today, manual=manual, last_notified=self.last_notified):
-            self.last_notified = today
-            if messagebox.askyesno(
-                "New messages in GIF",
-                "Check new information in Główny Inspektorat Farmaceutyczny (GIF). Open the GIF page with messages?",
-                parent=self.root,
-            ):
-                webbrowser.open(self.url)
+        notify = should_notify(result)
+        # Remember what the page shows now before the (modal) dialog: an automatic check that
+        # runs while the dialog is open must not report the same announcements again.
+        self._remember_seen(result)
+        if notify and messagebox.askyesno(
+            "New messages in GIF",
+            "Check new information in Główny Inspektorat Farmaceutyczny (GIF). Open the GIF page with messages?",
+            parent=self.root,
+        ):
+            webbrowser.open(self.url)
+
+    def _remember_seen(self, result: scraper.CheckResult) -> None:
+        if result.newest is None or result.newest == self.last_seen:
+            return
+        self.last_seen = result.newest
+        try:
+            save_last_seen(self.state_file, result.newest)
+        except OSError as exc:
+            # Not fatal: the app still remembers it until it is closed.
+            log.error("Cannot write %s: %s", self.state_file, exc)
 
 
 class SettingsWindow:
@@ -314,9 +312,8 @@ class SettingsWindow:
         self.confirm_exit.set(int(defaults.confirm_exit))
 
     def save(self) -> None:
-        raw_interval = self.interval.get()
-        interval = clamp_interval(raw_interval)
-        if not raw_interval.strip().lstrip("-").isdigit():
+        interval, is_number = parse_interval(self.interval.get())
+        if not is_number:
             messagebox.showwarning(
                 "Warning!",
                 f"The value is not a number. The check frequency is set to {interval} seconds.",
@@ -340,5 +337,10 @@ class SettingsWindow:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     root = tk.Tk()
-    CheckGifApp(root, settings_path())
+    CheckGifApp(
+        root,
+        paths.settings_path(),
+        state_file=paths.state_path(),
+        legacy_settings_files=tuple(paths.legacy_settings_paths()),
+    )
     root.mainloop()

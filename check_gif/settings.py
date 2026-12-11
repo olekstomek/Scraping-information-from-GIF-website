@@ -1,38 +1,70 @@
 """Loading, validating and saving user settings.
 
-The on-disk format is kept compatible with the original application: a plain
-text file with four lines, each holding an integer::
+Settings are stored as JSON with a schema version, so the format can evolve::
 
-    1      automatic checking (1 = on, 0 = off)
-    600    check interval in seconds
-    1      reset the countdown after a manual check (1 = yes, 0 = continue)
-    1      ask for confirmation before closing the application
+    {
+      "version": 1,
+      "automatic_checking": true,
+      "interval_seconds": 600,
+      "reset_timer_after_manual_check": true,
+      "confirm_exit": true
+    }
+
+Versions before 2.1 kept a plain text file with four lines (1/0, seconds, 1/0,
+1/0). Such a file is read once (:func:`Settings.from_legacy_text`) and migrated
+to JSON in the user's config directory (see ``check_gif.paths``).
 """
 
 from __future__ import annotations
 
+import json
 import logging
-from dataclasses import dataclass
+import re
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
+from typing import Any
+
+from check_gif.storage import atomic_write_text
 
 log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
 
 MIN_INTERVAL_SECONDS = 300
 MAX_INTERVAL_SECONDS = 3600
 DEFAULT_INTERVAL_SECONDS = 600
 
+# Optional sign and ASCII digits only. int() alone would also accept "1_000" or
+# full-width digits, while str.isdigit() accepts "²", which int() rejects.
+_WHOLE_NUMBER = re.compile(r"[+-]?[0-9]+")
+
+
+def parse_interval(value: object) -> tuple[int, bool]:
+    """Return ``(seconds, is_number)``.
+
+    ``seconds`` is ``value`` clamped to [MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS].
+    Anything that is not a whole number (e.g. text typed into the spinbox) gives
+    the minimum, as documented in the README, and ``is_number`` False. The settings
+    window and the settings file use this one rule, so they cannot disagree.
+    """
+    text = str(value).strip() if isinstance(value, (int, str)) and not isinstance(value, bool) else ""
+    if not _WHOLE_NUMBER.fullmatch(text):
+        return MIN_INTERVAL_SECONDS, False
+    return max(MIN_INTERVAL_SECONDS, min(MAX_INTERVAL_SECONDS, int(text))), True
+
 
 def clamp_interval(value: object) -> int:
-    """Return ``value`` as an int within [MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS].
+    """``value`` as seconds within the allowed range; see :func:`parse_interval`."""
+    return parse_interval(value)[0]
 
-    Anything that is not a whole number (e.g. text typed into the spinbox)
-    falls back to the minimum, as documented in the README.
-    """
-    try:
-        seconds = int(str(value).strip())
-    except TypeError, ValueError:
-        return MIN_INTERVAL_SECONDS
-    return max(MIN_INTERVAL_SECONDS, min(MAX_INTERVAL_SECONDS, seconds))
+
+class SettingsError(ValueError):
+    """The settings file content is invalid."""
+
+
+class NewerSettingsError(SettingsError):
+    """The file was written by a newer version of the app; it must not be overwritten."""
 
 
 @dataclass(slots=True)
@@ -45,57 +77,124 @@ class Settings:
     def __post_init__(self) -> None:
         self.interval_seconds = clamp_interval(self.interval_seconds)
 
-    def to_text(self) -> str:
-        values = (
-            int(self.automatic_checking),
-            self.interval_seconds,
-            int(self.reset_timer_after_manual_check),
-            int(self.confirm_exit),
-        )
-        return "\n".join(str(v) for v in values)
+    # --- JSON (current format) ----------------------------------------------
+    def to_json(self) -> str:
+        return json.dumps({"version": SCHEMA_VERSION, **asdict(self)}, indent=2) + "\n"
 
     @classmethod
-    def from_text(cls, text: str) -> Settings:
-        """Parse the settings file content. Raises ValueError when it is corrupted."""
+    def from_json(cls, text: str) -> Settings:
+        """Parse and validate the JSON settings. Raises SettingsError when the content is invalid.
+
+        A missing field takes its default (a newer field added to an older file),
+        a field with a wrong type makes the whole file invalid, unknown keys are ignored.
+        """
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise SettingsError(f"not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise SettingsError("expected a JSON object")
+        version = data.get("version")
+        if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+            raise SettingsError(f"invalid schema version {version!r}")
+        if version > SCHEMA_VERSION:
+            raise NewerSettingsError(f"schema version {version} is newer than supported {SCHEMA_VERSION}")
+        data = _migrate(data, version)
+
+        values: dict[str, Any] = {}
+        for field in fields(cls):
+            if field.name not in data:
+                continue
+            value = data[field.name]
+            if field.name == "interval_seconds":
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise SettingsError(f"interval_seconds must be a whole number, got {value!r}")
+            elif not isinstance(value, bool):
+                raise SettingsError(f"{field.name} must be true or false, got {value!r}")
+            values[field.name] = value
+        return cls(**values)
+
+    # --- legacy text format (before 2.1) ------------------------------------
+    @classmethod
+    def from_legacy_text(cls, text: str) -> Settings:
+        """Parse the old four-line file. Raises SettingsError when it is corrupted."""
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         if len(lines) < 4:
-            raise ValueError(f"expected 4 settings, got {len(lines)}")
+            raise SettingsError(f"expected 4 settings, got {len(lines)}")
         flags = [_parse_flag(lines[i]) for i in (0, 2, 3)]
+        interval, is_number = parse_interval(lines[1])
+        if not is_number:
+            raise SettingsError(f"expected a whole number of seconds, got {lines[1]!r}")
         return cls(
             automatic_checking=flags[0],
-            interval_seconds=int(lines[1]),
+            interval_seconds=interval,
             reset_timer_after_manual_check=flags[1],
             confirm_exit=flags[2],
         )
 
 
+def _migrate(data: dict[str, Any], version: int) -> dict[str, Any]:
+    """Upgrade ``data`` from ``version`` to SCHEMA_VERSION, one step at a time.
+
+    Version 1 is the first JSON schema, so there is nothing to do yet. When the
+    schema changes, bump SCHEMA_VERSION and add a step here, e.g.
+    ``if version == 1: data["new_field"] = ...; version = 2``.
+    """
+    return data
+
+
 def _parse_flag(value: str) -> bool:
     if value not in {"0", "1"}:
-        raise ValueError(f"expected 0 or 1, got {value!r}")
+        raise SettingsError(f"expected 0 or 1, got {value!r}")
     return value == "1"
 
 
 def save_settings(path: Path, settings: Settings) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(settings.to_text(), encoding="utf-8")
+    # Atomic: a crash while saving must not leave a truncated file (which would reset everything to defaults).
+    atomic_write_text(path, settings.to_json())
 
 
-def load_settings(path: Path) -> Settings:
+def load_settings(path: Path, legacy_paths: Iterable[Path] = ()) -> Settings:
     """Load settings from ``path``.
 
-    A missing or corrupted file is replaced with the defaults instead of
-    restarting the whole process (which the original code did via ``os.execv``).
+    * missing file: migrate the first readable old-format file from ``legacy_paths``
+      (the old file is left untouched), otherwise create the file with defaults,
+    * corrupted file: replace it with the defaults instead of restarting the whole
+      process (which the original code did via ``os.execv``),
+    * file from a newer app version: use the defaults but keep the file as it is.
     """
     try:
-        return Settings.from_text(path.read_text(encoding="utf-8"))
+        return Settings.from_json(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        log.info("Settings file %s not found, creating it with defaults", path)
-    except (OSError, ValueError) as exc:
+        settings = _migrate_legacy(legacy_paths)
+        if settings is None:
+            log.info("Settings file %s not found, creating it with defaults", path)
+            settings = Settings()
+        else:
+            log.info("Migrated settings to %s", path)
+    except NewerSettingsError as exc:
+        log.warning("Settings file %s: %s; using defaults without overwriting it", path, exc)
+        return Settings()
+    except (OSError, UnicodeDecodeError, SettingsError) as exc:
         log.warning("Settings file %s is corrupted (%s), restoring defaults", path, exc)
+        settings = Settings()
 
-    settings = Settings()
     try:
         save_settings(path, settings)
     except OSError as exc:
         log.error("Cannot write settings file %s: %s", path, exc)
     return settings
+
+
+def _migrate_legacy(legacy_paths: Iterable[Path]) -> Settings | None:
+    for legacy in legacy_paths:
+        try:
+            settings = Settings.from_legacy_text(legacy.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError, SettingsError) as exc:
+            log.warning("Old settings file %s cannot be migrated (%s), skipping it", legacy, exc)
+            continue
+        log.info("Found old settings file %s", legacy)
+        return settings
+    return None

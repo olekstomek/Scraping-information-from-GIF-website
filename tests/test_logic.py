@@ -1,11 +1,11 @@
 from datetime import date
 
 from check_gif.logic import Countdown, should_notify, status_text
-from check_gif.scraper import CheckResult
+from check_gif.scraper import CheckResult, LastSeen
 
 TODAY = date(2026, 12, 10)
-NEW = CheckResult(new_messages=2, latest_date=TODAY)
-NONE = CheckResult(new_messages=0, latest_date=date(2026, 12, 9))
+NEW = CheckResult(new_messages=2, newest=LastSeen(TODAY, 2))
+NONE = CheckResult(new_messages=0, newest=LastSeen(date(2026, 12, 9), 1))
 
 
 class TestCountdown:
@@ -35,20 +35,12 @@ class TestCountdown:
         assert countdown.remaining == 10
 
 
-class TestShouldNotify:
-    def test_nothing_new(self) -> None:
-        assert not should_notify(NONE, TODAY, manual=True, last_notified=None)
-
-    def test_manual_check_always_notifies(self) -> None:
-        assert should_notify(NEW, TODAY, manual=True, last_notified=TODAY)
-
-    def test_automatic_check_notifies_once_per_day(self) -> None:
-        assert should_notify(NEW, TODAY, manual=False, last_notified=None)
-        assert not should_notify(NEW, TODAY, manual=False, last_notified=TODAY)
-        assert should_notify(NEW, TODAY, manual=False, last_notified=date(2026, 12, 9))
+def test_should_notify_only_about_unseen_messages() -> None:
+    assert should_notify(NEW)
+    assert not should_notify(NONE)
 
 
 def test_status_text() -> None:
     assert status_text(NONE) == "No new messages"
-    assert status_text(CheckResult(1, TODAY)) == "1 new message on GIF website!"
+    assert status_text(CheckResult(1, LastSeen(TODAY, 1))) == "1 new message on GIF website!"
     assert status_text(NEW) == "2 new messages on GIF website!"
