@@ -45,7 +45,7 @@ def test_parse_interval(value: object, expected: tuple[int, bool]) -> None:
 
 def test_defaults_match_readme() -> None:
     assert Settings() == Settings(True, DEFAULT_INTERVAL_SECONDS, True, True)
-    assert DEFAULT_INTERVAL_SECONDS == 600
+    assert DEFAULT_INTERVAL_SECONDS == 1800
 
 
 def test_round_trip_is_versioned_json(tmp_path: Path) -> None:
@@ -79,6 +79,29 @@ def test_out_of_range_interval_in_file_is_clamped(tmp_path: Path) -> None:
     path.write_text('{"version": 1, "interval_seconds": 5}', encoding="utf-8")
 
     assert load_settings(path).interval_seconds == MIN_INTERVAL_SECONDS
+
+
+def test_saved_interval_is_kept_when_the_default_changes(tmp_path: Path) -> None:
+    # The default went from 600 to 1800 seconds; a value the user already saved must stay.
+    path = tmp_path / "settings.json"
+    path.write_text(Settings(interval_seconds=600).to_json(), encoding="utf-8")
+
+    assert load_settings(path).interval_seconds == 600
+    assert json.loads(path.read_text(encoding="utf-8"))["interval_seconds"] == 600
+
+
+def test_legacy_interval_is_kept_when_migrated(tmp_path: Path) -> None:
+    legacy = tmp_path / "settings"
+    legacy.write_text("1\n600\n1\n1", encoding="utf-8")
+
+    assert load_settings(tmp_path / "settings.json", [legacy]).interval_seconds == 600
+
+
+def test_file_without_interval_takes_the_default(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"version": 2, "automatic_checking": true}', encoding="utf-8")
+
+    assert load_settings(path).interval_seconds == DEFAULT_INTERVAL_SECONDS == 1800
 
 
 def test_missing_file_is_created_with_defaults(tmp_path: Path) -> None:
