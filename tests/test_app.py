@@ -256,12 +256,33 @@ class TestNewDecisionsWindow:
         app = make_app()
         wait_for_check(app)
         window = app.new_decisions_window
-        window.entries = window.entries * 5
+        window.entries = window.entries * (app_module.MAX_LISTED // 3 + 2)
 
         window._rebuild()
 
         assert len(window.download_buttons) == app_module.MAX_LISTED
-        assert "… and 5 more" in listed(app)
+        assert f"… and {len(window.entries) - app_module.MAX_LISTED} more" in listed(app)
+
+    def test_more_than_ten_decisions_all_get_a_download_button(self, make_app) -> None:
+        # After a long weekend the list scrolls instead of hiding decisions without a button.
+        app = make_app()
+        wait_for_check(app)
+        window = app.new_decisions_window
+        window.entries = window.entries * 5
+
+        window._rebuild()
+
+        assert len(window.download_buttons) == 15
+        assert "… and" not in listed(app)
+
+    def test_mouse_wheel_is_bound_to_this_window_only(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+        window = app.new_decisions_window
+
+        for sequence in window.WHEEL_EVENTS:
+            assert window.window.bind(sequence)
+            assert not app.root.bind_all(sequence)
 
 
 def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -> None:

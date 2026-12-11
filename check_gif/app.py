@@ -323,9 +323,11 @@ class NewDecisionsWindow:
         list_item = self.canvas.create_window(0, 0, window=self.list_frame, anchor=tk.NW)
         self.list_frame.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox(tk.ALL)))
         self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(list_item, width=event.width))
-        # The wheel event goes to the widget under the pointer (or with focus), not to the canvas.
+        # The wheel event goes to the widget under the pointer, not to the canvas. Every widget
+        # of this window has the window in its bindtags, so one binding here covers the whole
+        # list without a global bind_all (which would take the wheel from every other window).
         for sequence in self.WHEEL_EVENTS:
-            self.window.bind_all(sequence, self._on_mouse_wheel)
+            self.window.bind(sequence, self._on_mouse_wheel)
 
     def add(self, result: register.CheckResult) -> None:
         today = result.today or date.today()
@@ -365,7 +367,6 @@ class NewDecisionsWindow:
         self.canvas.yview_moveto(0)
 
     def _on_mouse_wheel(self, event: tk.Event) -> None:
-        # bind_all: scroll only for events in this window, not e.g. in the settings window.
         try:
             if event.widget.winfo_toplevel() is not self.window:
                 return
@@ -383,8 +384,6 @@ class NewDecisionsWindow:
         self.window.focus_force()
 
     def close(self) -> None:
-        for sequence in self.WHEEL_EVENTS:
-            self.window.unbind_all(sequence)
         self.window.destroy()
 
 

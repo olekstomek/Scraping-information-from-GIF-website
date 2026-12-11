@@ -50,8 +50,9 @@ def status_text(result: CheckResult) -> str:
     return f"{result.new_messages} new messages on GIF website!"
 
 
-# The window must stay readable even after a long weekend.
-MAX_LISTED = 10
+# The window scrolls, so every new decision gets its "Download decision" button; the cap only
+# keeps the window responsive if something unexpected (e.g. a reshuffled register) floods it.
+MAX_LISTED = 200
 MAX_TITLE_LENGTH = 200
 
 
