@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from urllib.parse import urlsplit
 
-from check_gif.register import CheckResult, NewDecision
+from check_gif.register import CheckResult, Decision, NewDecision
 
 
 class Countdown:
@@ -31,11 +32,11 @@ class Countdown:
 
 
 def should_notify(result: CheckResult) -> bool:
-    """Decide whether to show the "open the GIF page?" dialog.
+    """Decide whether to show the "new decisions" window.
 
     ``new_messages`` already counts only decisions the user has not been told
-    about (see ``register.summarize``), so the dialog is shown exactly once for each
-    new decision, during automatic and manual checks alike, and never repeats
+    about (see ``register.summarize``), so the window shows each new decision
+    exactly once, during automatic and manual checks alike, and never repeats
     every few minutes for the same ones.
     """
     return result.new_messages > 0
@@ -49,7 +50,7 @@ def status_text(result: CheckResult) -> str:
     return f"{result.new_messages} new messages on GIF website!"
 
 
-# The dialog must fit on the screen even after a long weekend.
+# The window must stay readable even after a long weekend.
 MAX_LISTED = 10
 MAX_TITLE_LENGTH = 200
 
@@ -74,26 +75,40 @@ def _shorten(text: str) -> str:
     return text
 
 
-def notification_text(result: CheckResult, today: date | None = None) -> str:
-    """Text of the "open the GIF page?" dialog: every new decision, newest first, as::
+def entry_text(new_decision: NewDecision, today: date, found_at: datetime | None = None) -> str:
+    """One decision in the "new decisions" window::
 
         • <products>
            <kinds of decision> · <decision number> · <marketing authorisation holder>
            (<counter for that day>, found at <time of the check>)
 
     A decision with several reasons (e.g. withdrawal and a ban on placing on the market of
-    the same product) is one item. ``today`` defaults to the day the check judged by
-    (``result.today``)."""
-    today = today or result.today or date.today()
-    lines = ["New decisions in the register of Główny Inspektorat Farmaceutyczny (GIF):", ""]
-    for new_decision in result.new_decisions[:MAX_LISTED]:
-        decision = new_decision.decision
-        lines.append(f"• {_shorten(decision.title or '(no product name)')}")
-        if decision.details:
-            lines.append(f"   {_shorten(decision.details)}")
-        lines += [f"   {day_counter(new_decision, today, result.checked_at)}", ""]
-    hidden = result.new_messages - MAX_LISTED
-    if hidden > 0:
-        lines += [f"… and {hidden} more.", ""]
-    lines.append("Open the GIF register page?")
+    the same product) is one item."""
+    decision = new_decision.decision
+    lines = [f"• {_shorten(decision.title or '(no product name)')}"]
+    if decision.details:
+        lines.append(f"   {_shorten(decision.details)}")
+    lines.append(f"   {day_counter(new_decision, today, found_at)}")
     return "\n".join(lines)
+
+
+# Decisions are downloaded from the register's own site only: the link comes from a file on the
+# internet, so anything else (another host, http:, file:, javascript:...) is never opened.
+DOWNLOAD_HOST = "rdg.ezdrowie.gov.pl"
+
+
+def download_url(decision: Decision) -> str | None:
+    """The decision's ``LinkDoPobraniaDecyzji`` if it is safe to open in the browser, else None."""
+    link = decision.link.strip()
+    if not link or any(ch.isspace() or not ch.isprintable() for ch in link):
+        return None
+    try:
+        parts = urlsplit(link)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme.lower() != "https" or parts.hostname != DOWNLOAD_HOST:
+        return None
+    if parts.username is not None or parts.password is not None or port not in (None, 443):
+        return None
+    return link

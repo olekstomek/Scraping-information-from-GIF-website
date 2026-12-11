@@ -9,12 +9,12 @@ import tkinter as tk
 import webbrowser
 from collections.abc import Callable
 from concurrent.futures import Future
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from tkinter import messagebox
 
 from check_gif import autostart, paths, register
-from check_gif.logic import Countdown, notification_text, should_notify, status_text
+from check_gif.logic import MAX_LISTED, Countdown, download_url, entry_text, should_notify, status_text
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
     MAX_INTERVAL_SECONDS,
@@ -101,6 +101,7 @@ class CheckGifApp:
         # Kept in memory only: after a restart the first check downloads the whole file.
         self.validators: register.Validators | None = None
         self.settings_window: SettingsWindow | None = None
+        self.new_decisions_window: NewDecisionsWindow | None = None
         self._pending: Future[register.CheckResult] | None = None
 
         root.title("Check_GIF")
@@ -248,11 +249,20 @@ class CheckGifApp:
     def _on_check_succeeded(self, result: register.CheckResult, manual: bool) -> None:
         self.status_label.config(text=status_text(result), fg="black")
         notify = should_notify(result)
-        # Remember what the register holds now before the (modal) dialog: an automatic check that
-        # runs while the dialog is open must not report the same decisions again.
         self._remember_seen(result)
-        if notify and messagebox.askyesno("New messages in GIF", notification_text(result), parent=self.root):
-            webbrowser.open(self.page_url)
+        if notify:
+            self.show_new_decisions(result)
+
+    def show_new_decisions(self, result: register.CheckResult) -> None:
+        """Show the new decisions; if the window is still open from an earlier check, add them on top."""
+        window = self.new_decisions_window
+        if window is None or not window.window.winfo_exists():
+            window = self.new_decisions_window = NewDecisionsWindow(self)
+        window.add(result)
+        window.show()
+
+    def open_register_page(self) -> None:
+        webbrowser.open(self.page_url)
 
     def _remember_seen(self, result: register.CheckResult) -> None:
         self.validators = result.validators
@@ -264,6 +274,118 @@ class CheckGifApp:
         except OSError as exc:
             # Not fatal: the app still remembers it until it is closed.
             log.error("Cannot write %s: %s", self.state_file, exc)
+
+
+class NewDecisionsWindow:
+    """Lists the new decisions, each with a "Download decision" button.
+
+    Not modal, so several decisions can be downloaded one after another. Decisions found by a
+    later check while it is still open are added on top instead of opening a second window.
+    """
+
+    WIDTH = 640
+    HEIGHT = 480
+    TITLE = "New messages in GIF"
+    WHEEL_EVENTS = ("<MouseWheel>", "<Button-4>", "<Button-5>")
+    HEADER = "New decisions in the register of Główny Inspektorat Farmaceutyczny (GIF):"
+
+    def __init__(self, app: CheckGifApp) -> None:
+        self.app = app
+        # Newest first: (decision, the day the check judged "today" by, when the check found it).
+        self.entries: list[tuple[register.NewDecision, date, datetime | None]] = []
+        self.download_buttons: list[tuple[register.Decision, tk.Button]] = []
+        self.window = tk.Toplevel(app.root)
+        self.window.title(self.TITLE)
+        center_window(self.window, self.WIDTH, self.HEIGHT)
+        self.window.minsize(400, 250)
+        set_window_icon(self.window, "main.ico")
+        self.window.bind("<Escape>", lambda _event: self.close())
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+
+        tk.Label(self.window, text=self.HEADER, font=("Helvetica", 10, "bold"), anchor=tk.W).pack(
+            fill=tk.X, padx=8, pady=(8, 4)
+        )
+        buttons = tk.Frame(self.window)
+        buttons.pack(side=tk.BOTTOM, fill=tk.X, padx=8, pady=8)
+        self.open_page_button = tk.Button(buttons, text="Open register page", command=app.open_register_page)
+        self.open_page_button.pack(side=tk.LEFT)
+        tk.Button(buttons, text="Close", command=self.close).pack(side=tk.RIGHT)
+
+        # The list scrolls: after a long weekend it may not fit on the screen.
+        body = tk.Frame(self.window)
+        body.pack(fill=tk.BOTH, expand=True, padx=8)
+        self.canvas = tk.Canvas(body, highlightthickness=0)
+        scrollbar = tk.Scrollbar(body, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.list_frame = tk.Frame(self.canvas)
+        list_item = self.canvas.create_window(0, 0, window=self.list_frame, anchor=tk.NW)
+        self.list_frame.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox(tk.ALL)))
+        self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(list_item, width=event.width))
+        # The wheel event goes to the widget under the pointer (or with focus), not to the canvas.
+        for sequence in self.WHEEL_EVENTS:
+            self.window.bind_all(sequence, self._on_mouse_wheel)
+
+    def add(self, result: register.CheckResult) -> None:
+        today = result.today or date.today()
+        known = {new_decision.decision.key for new_decision, _, _ in self.entries}
+        added = [(n, today, result.checked_at) for n in result.new_decisions if n.decision.key not in known]
+        self.entries[:0] = added
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        for child in self.list_frame.winfo_children():
+            child.destroy()
+        self.download_buttons = []
+        for new_decision, today, found_at in self.entries[:MAX_LISTED]:
+            item = tk.Frame(self.list_frame)
+            item.pack(fill=tk.X, pady=4)
+            url = download_url(new_decision.decision)
+            button = tk.Button(
+                item,
+                text="Download decision",
+                state=tk.NORMAL if url else tk.DISABLED,
+                command=(lambda u=url: webbrowser.open(u)) if url else None,
+            )
+            button.pack(side=tk.RIGHT, anchor=tk.N, padx=(8, 0))
+            self.download_buttons.append((new_decision.decision, button))
+            tk.Label(
+                item,
+                text=entry_text(new_decision, today, found_at),
+                justify=tk.LEFT,
+                anchor=tk.W,
+                wraplength=self.WIDTH - 220,
+            ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        hidden = len(self.entries) - MAX_LISTED
+        if hidden > 0:
+            tk.Label(self.list_frame, text=f"… and {hidden} more (see the register page).", anchor=tk.W).pack(
+                fill=tk.X, pady=4
+            )
+        self.canvas.yview_moveto(0)
+
+    def _on_mouse_wheel(self, event: tk.Event) -> None:
+        # bind_all: scroll only for events in this window, not e.g. in the settings window.
+        try:
+            if event.widget.winfo_toplevel() is not self.window:
+                return
+        except AttributeError, tk.TclError:
+            return
+        if event.num == 4 or event.delta > 0:
+            self.canvas.yview_scroll(-1, "units")
+        elif event.num == 5 or event.delta < 0:
+            self.canvas.yview_scroll(1, "units")
+
+    def show(self) -> None:
+        # Like the old message box: come to the front, the user should notice new decisions.
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self) -> None:
+        for sequence in self.WHEEL_EVENTS:
+            self.window.unbind_all(sequence)
+        self.window.destroy()
 
 
 class SettingsWindow:

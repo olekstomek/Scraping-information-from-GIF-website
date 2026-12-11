@@ -23,12 +23,12 @@ Old pages: https://rdg.rejestrymedyczne.csioz.gov.pl/, https://archiwum.gif.gov.
 In the main window:
 - if you see the message "No new messages" it means that currently no new information was found on the site,
 - if you see "Check failed" the register could not be downloaded or is not the expected XML file (details are shown after a manual check),
-- if you see "N new messages on GIF website!" this means that new decisions have been found, the program will also suggest opening the register page (https://rdg.ezdrowie.gov.pl/) in the default operating system browser.
+- if you see "N new messages on GIF website!" this means that new decisions have been found, the program also opens the "New messages in GIF" window that lists them. Next to every decision there is a "Download decision" button: it opens the decision's download link from the register (`https://rdg.ezdrowie.gov.pl/pobierz-decyzje/...`) in the default operating system browser, which downloads or shows the document. The "Open register page" button opens the register page (https://rdg.ezdrowie.gov.pl/). The window stays open, so you can download several decisions one after another; if a later check finds more decisions while it is open, they are added at the top. For safety only `https://` links to `rdg.ezdrowie.gov.pl` are opened; a decision with any other link has the button disabled.
 
 "New" means "not reported to you yet". Every decision in the register has a unique id (the one in its "download decision" link; the decision number itself is not unique, GIF sometimes publishes one decision as two entries with the same number). The program remembers the ids of all decisions it has already seen in the file `last_seen.json` (about 30 KB, growing by a few KB a year; ids are never forgotten, so a decision that briefly disappears from the file is not reported again when it comes back), so:
 - decisions published while your computer was off (e.g. over the weekend) are reported at the next start,
 - a decision published later the same day (e.g. a third one at 14:00 after two at 9:00) is reported too, and so is one added to the register later with an earlier date,
-- the dialog is shown once for each new decision, both during automatic and manual checks, and it does not come back every few minutes for the same ones. After it has been shown, the main window says "No new messages" again until something newer is published.
+- the window shows each new decision once, both during automatic and manual checks, and it does not come back every few minutes for the same ones. After it has been shown, the main window says "No new messages" again until something newer is published.
 
 On the very first run (no `last_seen.json` yet) the decisions dated today count as new. A `last_seen.json` left by version 2.1 (which read the HTML page and stored the newest date and a count) is migrated: the first check reports what is newer than it, and the file is then saved in the new format. That marker counted the rows of the HTML page, which may not match the entries of the XML file one to one (a decision published as two entries), so on that first check one decision of the last reported day may be reported again or skipped.
 
@@ -36,7 +36,7 @@ If GIF ever changes the links so that less than half of the register matches the
 
 The register file (about 1 MB) is downloaded with the `If-None-Match` / `If-Modified-Since` headers of the previous download, so if the server supports them and nothing changed, it answers "304 Not Modified" and nothing is downloaded again.
 
-The dialog lists every new decision, newest first: the products, then the kind of decision, its number and the marketing authorisation holder, and a counter saying which decision of that day it is, e.g.:
+The window lists every new decision, newest first: the products, then the kind of decision, its number and the marketing authorisation holder, and a counter saying which decision of that day it is, e.g.:
 
 ```
 • Slow-Mag B6 535 mg + 5 mg, Tabletki dojelitowe
@@ -111,7 +111,7 @@ Code layout:
 - `check_gif/paths.py` - where the files live (`platformdirs`),
 - `check_gif/autostart.py` - starting with the system (Windows registry, XDG autostart),
 - `check_gif/storage.py` - atomic file writes,
-- `check_gif/logic.py` - countdown and "when to show the dialog" rules,
+- `check_gif/logic.py` - countdown and "when to show the new decisions window" rules, text of its entries, which download links are allowed,
 - `check_gif/app.py` - the tkinter window; `script.py` is the entry point.
 - `check_gif/resources/` - icons (package data). When building an executable with PyInstaller, bundle them with
   `--add-data check_gif/resources:check_gif/resources` (on Windows use `;` instead of `:`).

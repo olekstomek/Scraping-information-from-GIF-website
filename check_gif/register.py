@@ -178,14 +178,14 @@ class NewDecision:
 
 @dataclass(frozen=True, slots=True)
 class CheckResult:
-    # Newest first, as the dialog lists them.
+    # Newest first, as the window lists them.
     new_decisions: tuple[NewDecision, ...]
     # What the register holds now; becomes the stored marker once the result has been reported.
     seen: Seen | LastSeen | None
     # Local time when the register was downloaded, i.e. when these decisions were found.
     checked_at: datetime | None = None
-    # The day the check judged "today" by (summarize's ``today``). The dialog says "today" /
-    # "yesterday" relative to it, not to the clock when the dialog opens, which may be
+    # The day the check judged "today" by (summarize's ``today``). The window says "today" /
+    # "yesterday" relative to it, not to the clock when the window opens, which may be
     # after midnight.
     today: date | None = field(default=None, compare=False)
     # Send these with the next request (see Validators).
@@ -349,7 +349,7 @@ def summarize(decisions: Iterable[Decision], today: date, seen: Seen | LastSeen 
     "new" again later. The register grows by about 100 decisions a year, i.e. ~4 KB of keys.
 
     If less than half of the register matches a non-empty ``seen``, the keys must have changed
-    (e.g. a new link format), not the register: reporting all of it would flood the dialog
+    (e.g. a new link format), not the register: reporting all of it would flood the window
     with years of decisions, so it is treated like a first run (only today's decisions are new).
 
     Each new decision gets its number within its day (1 = first in the file that day) and
