@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from check_gif import autostart
-from check_gif.autostart import RUN_KEY, WindowsAutostart, XdgAutostart, desktop_exec
+from check_gif.autostart import RUN_KEY, STARTUP_APPROVED_KEY, WindowsAutostart, XdgAutostart, desktop_exec
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMAND = [r"C:\Program Files\Check GIF\Check_GIF.exe"]
@@ -19,6 +19,7 @@ class FakeWinreg:
     HKEY_CURRENT_USER = "HKCU"
     KEY_SET_VALUE = 2
     REG_SZ = 1
+    REG_BINARY = 3
 
     def __init__(self) -> None:
         self.keys: dict[tuple[str, str], dict[str, tuple[int, str]]] = {}
@@ -80,9 +81,74 @@ class TestWindows:
         entry = WindowsAutostart(registry, COMMAND)
         entry.enable()
 
-        del registry.keys[("HKCU", RUN_KEY)]["Check_GIF"]  # e.g. Task Manager > Startup apps
+        del registry.keys[("HKCU", RUN_KEY)]["Check_GIF"]  # e.g. regedit or another tool
 
         assert not entry.is_enabled()
+
+    @staticmethod
+    def disable_in_task_manager(registry: FakeWinreg, first_byte: int = 0x03) -> None:
+        """What Task Manager > Startup apps > Disable does: the Run value stays."""
+        approved = registry.keys.setdefault(("HKCU", STARTUP_APPROVED_KEY), {})
+        approved["Check_GIF"] = (FakeWinreg.REG_BINARY, bytes([first_byte]) + bytes(11))
+
+    @pytest.mark.parametrize("first_byte", [0x03, 0x07])
+    def test_entry_disabled_in_task_manager_shows_as_off(self, first_byte: int) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, COMMAND)
+        entry.enable()
+
+        self.disable_in_task_manager(registry, first_byte)
+
+        assert not entry.is_enabled()
+        assert "Check_GIF" in registry.keys[("HKCU", RUN_KEY)]
+
+    @pytest.mark.parametrize("first_byte", [0x02, 0x06])
+    def test_entry_enabled_in_task_manager_shows_as_on(self, first_byte: int) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, COMMAND)
+        entry.enable()
+
+        self.disable_in_task_manager(registry, first_byte)
+
+        assert entry.is_enabled()
+
+    def test_enable_clears_the_task_manager_switch(self) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, COMMAND)
+        entry.enable()
+        self.disable_in_task_manager(registry)
+
+        entry.enable()
+
+        assert entry.is_enabled()
+        assert "Check_GIF" not in registry.keys[("HKCU", STARTUP_APPROVED_KEY)]
+
+    def test_disable_clears_the_task_manager_switch_too(self) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, COMMAND)
+        entry.enable()
+        self.disable_in_task_manager(registry)
+
+        entry.disable()
+
+        assert registry.keys[("HKCU", STARTUP_APPROVED_KEY)] == {}
+
+    def test_entry_of_another_copy_shows_as_off_until_enabled_again(self) -> None:
+        registry = FakeWinreg()
+        WindowsAutostart(registry, [r"C:\Old place\Check_GIF.exe"]).enable()
+        entry = WindowsAutostart(registry, COMMAND)
+
+        assert not entry.is_enabled()
+        entry.enable()
+
+        assert entry.is_enabled()
+        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"][1] == r'"C:\Program Files\Check GIF\Check_GIF.exe"'
+
+    def test_path_case_does_not_matter(self) -> None:
+        registry = FakeWinreg()
+        WindowsAutostart(registry, [r"c:\program files\check gif\check_gif.exe"]).enable()
+
+        assert WindowsAutostart(registry, COMMAND).is_enabled()
 
     @pytest.mark.skipif(sys.platform != "win32", reason="the real winreg exists only on Windows")
     def test_fake_matches_the_real_winreg_api(self) -> None:
@@ -121,6 +187,16 @@ class TestXdg:
 
         assert not entry.is_enabled()
 
+    def test_entry_of_another_copy_shows_as_off_until_enabled_again(self, tmp_path: Path) -> None:
+        XdgAutostart(tmp_path, ["/usr/bin/python3", "/old/place/script.py"]).enable()
+        entry = XdgAutostart(tmp_path, ["/usr/bin/python3", "/new/place/script.py"])
+
+        assert not entry.is_enabled()
+        entry.enable()
+
+        assert entry.is_enabled()
+        assert "Exec=/usr/bin/python3 /new/place/script.py\n" in entry.path.read_text(encoding="utf-8")
+
 
 @pytest.mark.parametrize(
     ("command", "expected"),
@@ -152,7 +228,18 @@ class TestLaunchCommand:
         monkeypatch.setattr(sys, "frozen", True, raising=False)
         monkeypatch.setattr(sys, "executable", str(tmp_path / "Check_GIF.exe"))
 
-        assert autostart.launch_command() == [str((tmp_path / "Check_GIF.exe").resolve())]
+        assert autostart.launch_command() == [str(tmp_path / "Check_GIF.exe")]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="venvs on Windows copy python.exe, no symlink")
+    def test_virtual_environment_python_is_kept(self, monkeypatch, tmp_path: Path) -> None:
+        """A venv's bin/python is a symlink to the base interpreter, which does not see the
+        venv's packages: resolving it would make the autostart entry fail on import."""
+        venv_python = tmp_path / "venv" / "bin" / "python"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.symlink_to(sys.executable)
+        monkeypatch.setattr(sys, "executable", str(venv_python))
+
+        assert autostart.launch_command()[0] == str(venv_python)
 
 
 def test_system_autostart_per_platform(monkeypatch, tmp_path: Path) -> None:
