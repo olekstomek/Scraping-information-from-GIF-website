@@ -9,6 +9,7 @@ import gc
 import re
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -143,15 +144,32 @@ def wait_for_check(app: CheckGifApp) -> None:
     pump_until(app.root, lambda: app._pending is None and not app.last_check_label.cget("text").endswith(": -"))
 
 
-def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, opened_urls) -> None:
+def listed(app: CheckGifApp) -> str:
+    """The text of the "new decisions" window, "" if it is not open."""
+    window = app.new_decisions_window
+    if window is None or not window.window.winfo_exists():
+        return ""
+    texts = []
+    for item in window.list_frame.winfo_children():
+        texts += [w.cget("text") for w in (item, *item.winfo_children()) if isinstance(w, tk.Label)]
+    return "\n\n".join(texts)
+
+
+def download_button(app: CheckGifApp, guid: str) -> tk.Button:
+    (button,) = [b for d, b in app.new_decisions_window.download_buttons if d.key == guid]
+    return button
+
+
+def test_startup_check_lists_new_decisions_in_a_window(make_app, dialogs, opened_urls) -> None:
     app = make_app()
 
     wait_for_check(app)
 
     assert app.status_label.cget("text") == "3 new messages on GIF website!"
-    assert dialogs.kinds() == ["askyesno"]
-    assert opened_urls == ["https://rdg.example/"]
-    message = dialogs.messages[0]
+    assert dialogs.kinds() == []
+    assert opened_urls == []
+    assert app.new_decisions_window.window.title() == "New messages in GIF"
+    message = listed(app)
     assert re.search(
         r"• Slow-Mag B6 535 mg \+ 5 mg, Tabletki dojelitowe\n"
         r"   Wycofanie z obrotu, Zakaz wprowadzania · 71/WC/ZW/2026 · ETHIFARM Sp\. z o\.o\. Spółka Komandytowa\n"
@@ -161,6 +179,110 @@ def test_startup_check_finds_new_messages_and_opens_browser(make_app, dialogs, o
     assert re.search(r"   Zakaz wprowadzania · 70/WC/ZW/2026 · .*\n   \(2/3 today, found at \d\d:\d\d\)", message)
     assert re.search(r"   Wycofanie z obrotu · 70/WC/ZW/2026 · .*\n   \(1/3 today, found at \d\d:\d\d\)", message)
     assert "FLUCINAR" not in message
+
+
+class TestNewDecisionsWindow:
+    SLOW_MAG = "EF4BFBD7-B5CD-45AD-871C-54B7291A83CA"
+
+    def test_download_button_opens_the_decision_link(self, make_app, opened_urls) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        download_button(app, self.SLOW_MAG).invoke()
+
+        assert opened_urls == [f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{self.SLOW_MAG}"]
+        assert app.new_decisions_window.window.winfo_exists()  # several can be downloaded in a row
+
+    def test_every_listed_decision_can_be_downloaded(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        buttons = app.new_decisions_window.download_buttons
+        assert len(buttons) == 3
+        assert all(b.cget("state") == tk.NORMAL and b.cget("text") == "Download decision" for _, b in buttons)
+
+    def test_open_register_page(self, make_app, opened_urls) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        app.new_decisions_window.open_page_button.invoke()
+
+        assert opened_urls == ["https://rdg.example/"]
+
+    def test_link_outside_the_register_site_is_not_opened(self, make_app, opened_urls) -> None:
+        app = make_app()
+        wait_for_check(app)
+        window = app.new_decisions_window
+        new_decision = window.entries[0][0]
+        evil = replace(new_decision.decision, link="http://rdg.ezdrowie.gov.pl.evil.example/pobierz-decyzje/x")
+        window.entries[0] = (replace(new_decision, decision=evil), *window.entries[0][1:])
+
+        window._rebuild()
+        button = window.download_buttons[0][1]
+        button.invoke()
+
+        assert button.cget("state") == tk.DISABLED
+        assert opened_urls == []
+
+    def test_decisions_of_a_later_check_are_added_on_top_of_the_open_window(self, make_app, fake_gif) -> None:
+        app = make_app()
+        wait_for_check(app)
+        first_window = app.new_decisions_window
+        # Forget one decision, as if it was published after the first check.
+        app.seen = Seen(app.seen.keys - {self.SLOW_MAG})
+        app.validators = None
+        older = [n.decision.key for n, _, _ in first_window.entries if n.decision.key != self.SLOW_MAG]
+
+        app.manual_check()
+        pump_until(app.root, lambda: app._pending is None)
+
+        assert app.new_decisions_window is first_window
+        assert [n.decision.key for n, _, _ in first_window.entries] == [self.SLOW_MAG, *older]
+        assert len(first_window.download_buttons) == 3
+
+    def test_closed_window_is_opened_again_for_the_next_new_decisions(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+        app.new_decisions_window.close()
+        app.seen = Seen(app.seen.keys - {self.SLOW_MAG})
+        app.validators = None
+
+        app.manual_check()
+        pump_until(app.root, lambda: app._pending is None)
+
+        assert [n.decision.key for n, _, _ in app.new_decisions_window.entries] == [self.SLOW_MAG]
+
+    def test_long_list_is_cut(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+        window = app.new_decisions_window
+        window.entries = window.entries * (app_module.MAX_LISTED // 3 + 2)
+
+        window._rebuild()
+
+        assert len(window.download_buttons) == app_module.MAX_LISTED
+        assert f"… and {len(window.entries) - app_module.MAX_LISTED} more" in listed(app)
+
+    def test_more_than_ten_decisions_all_get_a_download_button(self, make_app) -> None:
+        # After a long weekend the list scrolls instead of hiding decisions without a button.
+        app = make_app()
+        wait_for_check(app)
+        window = app.new_decisions_window
+        window.entries = window.entries * 5
+
+        window._rebuild()
+
+        assert len(window.download_buttons) == 15
+        assert "… and" not in listed(app)
+
+    def test_mouse_wheel_is_bound_to_this_window_only(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+        window = app.new_decisions_window
+
+        for sequence in window.WHEEL_EVENTS:
+            assert window.window.bind(sequence)
+            assert not app.root.bind_all(sequence)
 
 
 def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -> None:
@@ -173,7 +295,8 @@ def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -
     app.manual_check()
     pump_until(app.root, lambda: app._pending is None)
 
-    assert dialogs.kinds() == ["askyesno"]
+    assert len(app.new_decisions_window.entries) == 3
+    assert dialogs.kinds() == []
     assert app.status_label.cget("text") == "No new messages"
 
 
@@ -182,12 +305,12 @@ def test_seen_messages_are_remembered_after_restart(make_app, dialogs) -> None:
     first = make_app()
     wait_for_check(first)
     seen = first.seen
-    dialogs.calls.clear()
+    first.new_decisions_window.close()
 
     app = make_app(last_seen=seen)
     wait_for_check(app)
 
-    assert dialogs.kinds() == []
+    assert app.new_decisions_window is None
     assert app.status_label.cget("text") == "No new messages"
 
 
@@ -207,9 +330,8 @@ def test_decisions_published_since_the_last_check_are_reported(make_app, dialogs
     wait_for_check(app)
 
     assert app.status_label.cget("text") == "2 new messages on GIF website!"
-    assert dialogs.kinds() == ["askyesno"]
-    assert "(1/1 yesterday" in dialogs.messages[0]
-    assert "Esotkaleno 5 mg, Tabletki" in dialogs.messages[0]
+    assert "(1/1 yesterday" in listed(app)
+    assert "Esotkaleno 5 mg, Tabletki" in listed(app)
 
 
 def test_marker_of_the_html_version_is_migrated(make_app, dialogs, tmp_path) -> None:
@@ -218,7 +340,7 @@ def test_marker_of_the_html_version_is_migrated(make_app, dialogs, tmp_path) -> 
     wait_for_check(app)
 
     assert app.status_label.cget("text") == "1 new message on GIF website!"
-    assert "Slow-Mag B6" in dialogs.messages[0]
+    assert "Slow-Mag B6" in listed(app)
     assert load_seen(tmp_path / "last_seen.json") == app.seen
     assert len(app.seen.keys) == 6
 
@@ -231,7 +353,7 @@ def test_unchanged_register_is_not_downloaded_again(make_app, dialogs, fake_gif)
     pump_until(app.root, lambda: app._pending is None)
 
     assert fake_gif.requests[-1][1].get("If-None-Match") == app.validators.etag
-    assert dialogs.kinds() == ["askyesno"]
+    assert len(app.new_decisions_window.entries) == 3
     assert app.status_label.cget("text") == "No new messages"
 
 
