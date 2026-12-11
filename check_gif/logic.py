@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from check_gif.scraper import CheckResult
+from datetime import date, timedelta
+
+from check_gif.scraper import CheckResult, NewEntry
 
 
 class Countdown:
@@ -45,3 +47,36 @@ def status_text(result: CheckResult) -> str:
     if result.new_messages == 1:
         return "1 new message on GIF website!"
     return f"{result.new_messages} new messages on GIF website!"
+
+
+# The dialog must fit on the screen even after a long weekend.
+MAX_LISTED = 10
+MAX_TITLE_LENGTH = 200
+
+
+def day_counter(new_entry: NewEntry, today: date) -> str:
+    """E.g. "(2/3 today)": the 2nd of 3 announcements published today."""
+    day = new_entry.entry.published
+    if day == today:
+        when = "today"
+    elif day == today - timedelta(days=1):
+        when = "yesterday"
+    else:
+        when = f"on {day.isoformat()}"
+    return f"({new_entry.number}/{new_entry.of_day} {when})"
+
+
+def notification_text(result: CheckResult, today: date) -> str:
+    """Text of the "open the GIF page?" dialog: the title of every new announcement, newest
+    first, with its counter for that day underneath."""
+    lines = ["New information on the website of Główny Inspektorat Farmaceutyczny (GIF):", ""]
+    for new_entry in result.new_entries[:MAX_LISTED]:
+        title = new_entry.entry.title or "(no title)"
+        if len(title) > MAX_TITLE_LENGTH:
+            title = title[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
+        lines += [f"• {title}", f"   {day_counter(new_entry, today)}", ""]
+    hidden = result.new_messages - MAX_LISTED
+    if hidden > 0:
+        lines += [f"… and {hidden} more.", ""]
+    lines.append("Open the GIF page with messages?")
+    return "\n".join(lines)

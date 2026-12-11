@@ -31,6 +31,18 @@ In the main window:
 
 On the very first run (no `last_seen.json` yet) the announcements dated today count as new.
 
+The dialog lists the title of every new announcement, newest first, with a counter underneath saying which announcement of that day it is, e.g.:
+
+```
+• Paracetamolum 500 mg, tabletki
+   (3/3 today)
+
+• Ibuprofenum 200 mg, kapsułki
+   (2/3 today)
+```
+
+`(3/3 today)` means "the 3rd of the 3 announcements published today"; announcements from earlier days show `yesterday` or the date instead of `today`. At most 10 titles are listed ("… and N more" below them). The title is taken from the table column whose header contains "Tytuł", "Nazwa", "Produkt" or "Temat" (otherwise from the 2nd column). The order within a day is read from the order of the rows: the page is assumed to list the newest first, unless its dates show that it lists the oldest first.
+
 In the program window you can also see when the last message check took place (applies to manual as well as automatic). You can perform a manual check by clicking the "Check new communicates" button. At the bottom of the window you can see the countdown to be automatically checked in seconds and also in minutes. If you turn off automatic checking, a message will appear in the program window: "Automatic checking disabled" (the time will count down in the background but no automatic checking will be performed). Saving the settings does not reset the countdown of the current time (even if a new time value has been set) - the new time will be counted down after checking the information automatically or after checking the information manually.
 
 In the settings you can:
