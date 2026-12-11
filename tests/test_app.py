@@ -62,25 +62,37 @@ def opened_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return urls
 
 
-@pytest.fixture
-def root() -> Iterator[tk.Tk]:
-    # Tk objects (PhotoImage, Variable) call into Tcl from __del__. If the cyclic GC happens to run
-    # in a worker thread (the check thread or the fake server), that call comes from the wrong thread
-    # while the main thread is inside Tcl, e.g. creating the next window's image: on Windows this
-    # failed at random with an empty TclError. So during GUI tests the GC only runs here, in the main thread.
-    gc.collect()
-    gc.disable()
+@pytest.fixture(scope="session")
+def tk_interpreter() -> Iterator[tk.Tk]:
+    """One hidden Tk root (one Tcl interpreter) for the whole test session.
+
+    Creating and destroying a Tk root for every test made Tk on Windows fail at random
+    with an empty TclError while creating the button image of the *next* root. The real
+    application has exactly one root for its whole life, so the tests now do the same.
+    """
     try:
-        try:
-            window = tk.Tk()
-        except tk.TclError as exc:
-            pytest.skip(f"no display available: {exc}")
-        yield window
-        with contextlib.suppress(tk.TclError):  # already closed by the test
-            window.destroy()
-        gc.collect()
-    finally:
-        gc.enable()
+        interpreter = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"no display available: {exc}")
+    interpreter.withdraw()
+    yield interpreter
+    interpreter.destroy()
+
+
+@pytest.fixture
+def root(tk_interpreter: tk.Tk) -> Iterator[tk.Toplevel]:
+    """A fresh main window for each test: it has everything CheckGifApp uses from tk.Tk."""
+    window = tk.Toplevel(tk_interpreter)
+    yield window
+    # The interpreter outlives the window: cancel the app's timers (countdown, polling), otherwise
+    # they would fire during the next test and call commands of this destroyed window.
+    for after_id in tk_interpreter.tk.splitlist(tk_interpreter.tk.call("after", "info")):
+        tk_interpreter.after_cancel(after_id)
+    with contextlib.suppress(tk.TclError):  # already closed by the test
+        window.destroy()
+    # Collect this window's Tk objects (e.g. PhotoImage) here, in the main thread, and not later
+    # in a worker thread: "RuntimeError: main thread is not in main loop".
+    gc.collect()
 
 
 @pytest.fixture
@@ -387,8 +399,7 @@ def test_quit_without_confirmation(make_app, dialogs, root) -> None:
     app.confirm_quit()
 
     assert "askokcancel" not in dialogs.kinds()
-    with pytest.raises(tk.TclError):
-        root.winfo_exists()
+    assert not root.winfo_exists()
 
 
 def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeypatch) -> None:
