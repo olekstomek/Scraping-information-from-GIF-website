@@ -1,19 +1,30 @@
-"""Tkinter user interface of Check_GIF."""
+"""Tkinter user interface of Check_GIF.
+
+The main window lists the newest decisions of the register, coloured by their kind, with the ones
+found since the program started in bold. New decisions are announced by a desktop notification
+(with "Download decision" / "Open register" buttons) and a red dot on the tray icon; where
+notifications cannot be shown, the "new decisions" window opens instead, as before.
+
+With a tray icon, closing the main window only hides it: the program keeps checking in the
+background and is quit from the tray menu or Options > Exit.
+"""
 
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import tkinter as tk
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from datetime import date, datetime
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import font as tkfont
+from tkinter import messagebox, ttk
 
 from check_gif import autostart, i18n, paths, register
-from check_gif.i18n import tr
+from check_gif.i18n import tr, tr_plural
 from check_gif.logic import (
     MAX_LISTED,
     Countdown,
@@ -22,22 +33,33 @@ from check_gif.logic import (
     filter_warning,
     should_notify,
     status_text,
+    toast_text,
 )
+from check_gif.notify import Toast, Toasts
 from check_gif.settings import (
     DEFAULT_INTERVAL_SECONDS,
     MAX_INTERVAL_SECONDS,
     MIN_INTERVAL_SECONDS,
+    THEMES,
     Settings,
     load_settings,
     parse_interval,
     save_settings,
 )
 from check_gif.state import load_seen, save_seen
+from check_gif.theme import Theme, kind_tag
+from check_gif.tray import Tray
 
 log = logging.getLogger(__name__)
 
 POLL_MS = 100
+# After a start in the tray: how long to wait for the tray to take the icon (on Linux it docks
+# asynchronously, and there may be no tray at all) before showing the window after all.
+DOCK_TIMEOUT_MS = 3000
 REPOSITORY_URL = "https://github.com/olekstomek/Scraping-information-from-GIF-website"
+
+TrayFactory = Callable[..., Tray | None]
+ToastsFactory = Callable[..., Toasts | None]
 
 
 def resource_dir() -> Path:
@@ -81,9 +103,38 @@ def center_window(window: tk.Misc, width: int, height: int) -> None:
     window.geometry(f"{width}x{height}+{x}+{y}")
 
 
+def accent_button_style(widget: tk.Misc) -> str:
+    """The Sun Valley theme's blue button where the theme is in use, the plain one otherwise."""
+    return "Accent.TButton" if ttk.Style(widget).theme_use().startswith("sun-valley") else "TButton"
+
+
+class Fonts:
+    """The fonts of the windows: the Sun Valley theme's own (Segoe UI Variable on Windows 11)
+    when it is loaded, otherwise ones derived from Tk's default font."""
+
+    def __init__(self, root: tk.Misc) -> None:
+        names = set(tkfont.names(root))
+        if {"SunValleyBodyStrongFont", "SunValleySubtitleFont"} <= names:
+            self.body = "SunValleyBodyFont"
+            self.strong = "SunValleyBodyStrongFont"
+            self.title = "SunValleySubtitleFont"
+            self.caption = "SunValleyCaptionFont"
+            return
+        default = tkfont.nametofont("TkDefaultFont", root=root)
+        size = abs(int(default.cget("size"))) or 10
+        self.body = default
+        self.strong = default.copy()
+        self.strong.configure(weight="bold")
+        self.title = default.copy()
+        self.title.configure(size=size + 5, weight="bold")
+        self.caption = default.copy()
+        self.caption.configure(size=max(size - 1, 7))
+
+
 class CheckGifApp:
-    WIDTH = 420
-    HEIGHT = 150
+    WIDTH = 760
+    HEIGHT = 480
+    COLUMNS = ("date", "kind", "product", "number")
 
     def __init__(
         self,
@@ -94,6 +145,10 @@ class CheckGifApp:
         state_file: Path | None = None,
         legacy_settings_files: tuple[Path, ...] = (),
         system_autostart: autostart.Autostart | None = None,
+        tray: TrayFactory | None = Tray.create,
+        toasts: ToastsFactory | None = Toasts.create,
+        start_hidden: bool = False,
+        system_dark: Callable[[], bool] | None = None,
     ) -> None:
         self.root = root
         # None where the system has no supported autostart (the option is then disabled).
@@ -116,55 +171,185 @@ class CheckGifApp:
         # None = nothing checked yet, a CheckResult, or an exception of the failed check.
         self._last_outcome: register.CheckResult | Exception | None = None
         self._last_check_time: datetime | None = None
+        # The list of the main window: the newest decisions of the last download.
+        self.recent: tuple[register.Decision, ...] = ()
+        # Keys of the decisions reported since the program started (shown in bold) and of those
+        # the user has not looked at yet (the red dot on the tray icon).
+        self.new_keys: set[str] = set()
+        self.unread_keys: set[str] = set()
+        self._told_about_tray = False
+
+        theme_options = {"system_dark": system_dark} if system_dark is not None else {}
+        self.theme = Theme(root, self._on_theme_changed, **theme_options)
+        # Before any widget, so they are created with the theme's look and fonts.
+        self.theme.apply(self.settings.theme)
+        self.fonts = Fonts(root)
 
         root.title("Check_GIF")
         center_window(root, self.WIDTH, self.HEIGHT)
-        root.minsize(self.WIDTH, self.HEIGHT)
+        root.minsize(560, 360)
         set_window_icon(root, "main.ico")
-        root.protocol("WM_DELETE_WINDOW", self.confirm_quit)
+        root.protocol("WM_DELETE_WINDOW", self.close_window)
+        root.bind("<FocusIn>", lambda _event: self._mark_read_if_visible(), add="+")
 
-        self.status_label = tk.Label(root, font=("Helvetica", 18))
-        self.status_label.pack()
-        self.last_check_label = tk.Label(root, font=("Helvetica", 9))
-        self.last_check_label.pack()
-        self.check_icon = tk.PhotoImage(master=root, file=str(resource_dir() / "check_icon.png"))
-        self.check_button = tk.Button(
-            root,
-            image=self.check_icon,
-            compound="left",
-            activebackground="green",
-            bg="white",
-            command=self.manual_check,
+        self._build_main_window()
+        self._on_theme_changed(self.theme.mode or "light")
+
+        # The tray icon and the notifications are optional: without them the program behaves as
+        # before (the window stays open, new decisions open their own window).
+        self.tray = (
+            tray(root, resource_dir() / "tray.png", tr("tray.tooltip"), self.show_window, self._tray_menu)
+            if tray
+            else None
         )
-        self.check_button.pack()
-        # Shown only while some kinds of decision are switched off (packed below the countdown).
-        self.filter_label = tk.Label(
-            root, fg="#b35900", justify=tk.LEFT, wraplength=self.WIDTH - 20, font=("Helvetica", 9)
-        )
-        self.countdown_label = tk.Label(root)
-        self.countdown_label.pack(side=tk.BOTTOM)
+        self.toasts = toasts(root, resource_dir() / "main.ico") if toasts else None
         self._update_texts()
+
+        if self.autostart is not None:
+            try:
+                self.autostart.upgrade()
+            except OSError as exc:
+                log.warning("Cannot update the autostart entry: %s", exc)
+        if start_hidden and self.tray is not None:
+            root.withdraw()
+            root.after(DOCK_TIMEOUT_MS, self._show_window_if_no_tray)
+
         self.root.after(1000, self._tick)
         self.start_check(manual=False)
+
+    # --- main window --------------------------------------------------------
+    def _build_main_window(self) -> None:
+        root = self.root
+        self.frame = ttk.Frame(root, padding=(16, 12))
+        self.frame.pack(fill=tk.BOTH, expand=True)
+
+        header = ttk.Frame(self.frame)
+        header.pack(fill=tk.X)
+        self.check_icon = tk.PhotoImage(master=root, file=str(resource_dir() / "check_icon.png"))
+        self.check_button = ttk.Button(
+            header, image=self.check_icon, compound="left", command=self.manual_check, style=accent_button_style(root)
+        )
+        self.check_button.pack(side=tk.RIGHT, anchor=tk.N)
+        self.status_label = ttk.Label(header, font=self.fonts.title)
+        self.status_label.pack(anchor=tk.W)
+        self.last_check_label = ttk.Label(header, font=self.fonts.caption)
+        self.last_check_label.pack(anchor=tk.W, pady=(2, 0))
+
+        # Bottom first, so the list gets whatever height is left.
+        self.countdown_label = ttk.Label(self.frame, font=self.fonts.caption)
+        self.countdown_label.pack(side=tk.BOTTOM, anchor=tk.W, pady=(6, 0))
+        # Shown only while some kinds of decision are switched off (packed above the countdown).
+        self.filter_label = ttk.Label(self.frame, justify=tk.LEFT, wraplength=self.WIDTH - 40, font=self.fonts.caption)
+        actions = ttk.Frame(self.frame)
+        actions.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+        self.download_button = ttk.Button(actions, command=self.download_selected, state=tk.DISABLED)
+        self.download_button.pack(side=tk.LEFT)
+        self.open_page_button = ttk.Button(actions, command=self.open_register_page)
+        self.open_page_button.pack(side=tk.LEFT, padx=(8, 0))
+
+        self.list_header = ttk.Label(self.frame, font=self.fonts.strong)
+        self.list_header.pack(anchor=tk.W, pady=(14, 6))
+        body = ttk.Frame(self.frame)
+        body.pack(fill=tk.BOTH, expand=True)
+        self.tree = ttk.Treeview(body, columns=self.COLUMNS, show="headings", selectmode="browse", height=8)
+        widths = {"date": 90, "kind": 190, "product": 330, "number": 120}
+        for column in self.COLUMNS:
+            self.tree.column(column, width=widths[column], stretch=column == "product", anchor=tk.W)
+        scrollbar = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._update_download_button())
+        self.tree.bind("<Double-1>", lambda _event: self.download_selected())
+        self.tree.bind("<Return>", lambda _event: self.download_selected())
+        # Shown over the list until the first successful check.
+        self.empty_label = ttk.Label(body, font=self.fonts.caption)
+
+    def _update_list(self) -> None:
+        selected = self.tree.selection()
+        self.tree.delete(*self.tree.get_children())
+        for decision in self.recent:
+            tags = []
+            if (kind := kind_tag(decision.kinds)) is not None:
+                tags.append(f"kind:{kind}")
+            if decision.key in self.new_keys:
+                tags.append("new")
+            self.tree.insert(
+                "",
+                tk.END,
+                iid=decision.key,
+                values=(
+                    decision.issued.isoformat(),
+                    ", ".join(decision.kinds),
+                    decision.title or tr("decisions.no_product_name"),
+                    decision.number,
+                ),
+                tags=tags,
+            )
+        if keep := [key for key in selected if self.tree.exists(key)]:
+            self.tree.selection_set(keep)
+        if self.recent:
+            self.empty_label.place_forget()
+        else:
+            self.empty_label.place(relx=0.5, rely=0.5, anchor=tk.CENTER)
+        self._update_download_button()
+
+    def selected_decision(self) -> register.Decision | None:
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        return next((d for d in self.recent if d.key == selection[0]), None)
+
+    def _update_download_button(self) -> None:
+        decision = self.selected_decision()
+        enabled = decision is not None and download_url(decision) is not None
+        self.download_button.config(state=tk.NORMAL if enabled else tk.DISABLED)
+
+    def download_selected(self) -> None:
+        decision = self.selected_decision()
+        if decision is not None and (url := download_url(decision)):
+            webbrowser.open(url)
+
+    def _on_theme_changed(self, mode: str) -> None:
+        """Colours of the theme's light or dark mode for what has colours of its own."""
+        if not hasattr(self, "tree"):
+            return  # called by the first apply, before the widgets exist
+        for kind in register.DECISION_KINDS:
+            self.tree.tag_configure(f"kind:{kind}", foreground=self.theme.kind_colour(kind))
+        self.tree.tag_configure("new", font=self.fonts.strong)
+        self.filter_label.config(foreground=self.theme.status_colour("warning"))
+        self._update_status_label()
+        self._update_countdown_label()
+        window = self.new_decisions_window
+        if window is not None and window.window.winfo_exists():
+            window.update_colours()
 
     # --- texts ------------------------------------------------------------
     def _update_texts(self) -> None:
         """(Re)write every text of the main window in the current language."""
         self.root.config(menu=self._create_menu())
         self.check_button.config(text=tr("button.check"))
+        self.list_header.config(text=tr("list.header"))
+        for column in self.COLUMNS:
+            self.tree.heading(column, text=tr(f"list.{column}"))
+        self.empty_label.config(text=tr("list.empty"))
+        self.download_button.config(text=tr("list.download"))
+        self.open_page_button.config(text=tr("list.open_page"))
+        self._update_list()
         self._update_status_label()
         self._update_last_check_label()
         self._update_countdown_label()
         self._update_filter_label()
+        self._update_unread()
 
     def _update_status_label(self) -> None:
         outcome = self._last_outcome
         if isinstance(outcome, Exception):
-            self.status_label.config(text=tr("status.failed"), fg="red")
+            self.status_label.config(text=tr("status.failed"), foreground=self.theme.status_colour("error"))
         elif outcome is None:
-            self.status_label.config(text=tr("status.none"), fg="black")
+            self.status_label.config(text=tr("status.none"), foreground="")
         else:
-            self.status_label.config(text=status_text(outcome), fg="black")
+            self.status_label.config(text=status_text(outcome), foreground="")
 
     def _update_last_check_label(self) -> None:
         when = self._last_check_time
@@ -186,6 +371,19 @@ class CheckGifApp:
         menubar.add_command(label=tr("menu.about"), command=self.about)
         return menubar
 
+    def _tray_menu(self) -> tk.Menu:
+        """The menu of the tray icon, built when it is opened (so it is in the current language)."""
+        old = getattr(self, "_tray_menu_widget", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        menu = self._tray_menu_widget = tk.Menu(self.root, tearoff=0)
+        menu.add_command(label=tr("tray.show"), command=self.show_window)
+        menu.add_command(label=tr("tray.check"), command=self.manual_check)
+        menu.add_command(label=tr("menu.settings"), command=self.open_settings)
+        menu.add_separator()
+        menu.add_command(label=tr("menu.exit"), command=self.confirm_quit)
+        return menu
+
     def about(self) -> None:
         messagebox.showinfo(tr("about.title"), tr("about.text", url=REPOSITORY_URL), parent=self.root)
 
@@ -200,8 +398,11 @@ class CheckGifApp:
         # because the user is told that nothing was saved.
         save_settings(self.settings_file, settings)
         language_changed = settings.language != self.settings.language
+        theme_changed = settings.theme != self.settings.theme
         self.settings = settings
         self.countdown.interval = settings.interval_seconds
+        if theme_changed:
+            self.theme.apply(settings.theme)
         if language_changed:
             # The new language is used right away: the main window and an open list of new
             # decisions are rewritten (the settings window closes after saving anyway).
@@ -218,21 +419,69 @@ class CheckGifApp:
         text = filter_warning(self.settings.ignored_decision_kinds)
         if text:
             self.filter_label.config(text=text)
-            self.filter_label.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=(0, 6), before=self.countdown_label)
+            self.filter_label.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0), before=self.countdown_label)
         else:
             self.filter_label.pack_forget()
-        # Grow the window if needed, so the warning is never cut off.
-        self.root.update_idletasks()
-        height = max(self.HEIGHT, self.root.winfo_reqheight())
-        self.root.minsize(self.WIDTH, height)
-        if self.root.winfo_height() < height:
-            self.root.geometry(f"{max(self.WIDTH, self.root.winfo_width())}x{height}")
+
+    # --- window, tray and quitting ----------------------------------------
+    def tray_is_shown(self) -> bool:
+        return self.tray is not None and self.tray.is_shown()
+
+    def close_window(self) -> None:
+        """The window's close button: into the tray if there is one, otherwise quit."""
+        if not self.tray_is_shown():
+            self.confirm_quit()
+            return
+        self.root.withdraw()
+        if not self._told_about_tray and self.toasts is not None:
+            self._told_about_tray = True
+            hint = Toast(tr("toast.hidden.title"), tr("toast.hidden"), on_clicked=self.show_window)
+            self.toasts.send(hint, on_failed=lambda _exc: None)
+
+    def show_window(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        self._mark_read()
+
+    def _show_window_if_no_tray(self) -> None:
+        # Started in the tray, but no tray took the icon: the user could not open the window.
+        if not self.tray_is_shown() and self.root.winfo_exists():
+            log.info("The tray icon is not shown (no system tray?), showing the window")
+            self.show_window()
 
     def confirm_quit(self) -> None:
         if not self.settings.confirm_exit or messagebox.askokcancel(
             tr("quit.title"), tr("quit.text"), parent=self.root
         ):
-            self.root.destroy()
+            self.shutdown()
+
+    def shutdown(self) -> None:
+        self.theme.stop()
+        if self.tray is not None:
+            self.tray.destroy()
+            self.tray = None
+        if self.toasts is not None:
+            self.toasts.close()
+            self.toasts = None
+        self.root.destroy()
+
+    # --- unread decisions (tray dot) ---------------------------------------
+    def _mark_read_if_visible(self) -> None:
+        if self.root.winfo_exists() and self.root.state() == "normal":
+            self._mark_read()
+
+    def _mark_read(self) -> None:
+        if self.unread_keys:
+            self.unread_keys.clear()
+            self._update_unread()
+
+    def _update_unread(self) -> None:
+        count = len(self.unread_keys)
+        self.root.title(f"Check_GIF ({count})" if count else "Check_GIF")
+        if self.tray is not None:
+            self.tray.set_badge(count > 0)
+            self.tray.set_tooltip(tr_plural("tray.tooltip.new", count) if count else tr("tray.tooltip"))
 
     # --- countdown --------------------------------------------------------
     def _tick(self) -> None:
@@ -243,13 +492,14 @@ class CheckGifApp:
 
     def _update_countdown_label(self) -> None:
         if not self.settings.automatic_checking:
-            self.countdown_label.config(text=tr("countdown.disabled"), fg="red")
+            self.countdown_label.config(text=tr("countdown.disabled"), foreground=self.theme.status_colour("error"))
         elif self._pending is not None:
-            self.countdown_label.config(text=tr("countdown.checking"), fg="orange")
+            self.countdown_label.config(text=tr("countdown.checking"), foreground=self.theme.status_colour("busy"))
         else:
             seconds = self.countdown.remaining
             self.countdown_label.config(
-                text=tr("countdown.remaining", seconds=seconds, minutes=i18n.format_decimal(seconds / 60)), fg="green"
+                text=tr("countdown.remaining", seconds=seconds, minutes=i18n.format_decimal(seconds / 60)),
+                foreground=self.theme.status_colour("ok"),
             )
 
     # --- checking ---------------------------------------------------------
@@ -319,15 +569,51 @@ class CheckGifApp:
         notify = should_notify(result)
         self._remember_seen(result)
         if notify:
-            self.show_new_decisions(result)
+            keys = {n.decision.key for n in result.new_decisions}
+            self.new_keys |= keys
+            self.unread_keys |= keys
+        if result.recent is not None:
+            self.recent = result.recent
+        self._update_list()
+        if notify:
+            self.announce_new_decisions(result)
+            self._update_unread()
 
-    def show_new_decisions(self, result: register.CheckResult) -> None:
+    def announce_new_decisions(self, result: register.CheckResult) -> None:
+        """A desktop notification where possible; otherwise (or if it fails) the window."""
+        if self.toasts is None:
+            self.show_new_decisions(result)
+            return
+        # Ready, but hidden, for the notification's "Show list" and a click on it.
+        self.show_new_decisions(result, show=False)
+        self.toasts.send(self._toast(result), on_failed=lambda _exc: self._show_new_decisions_window())
+
+    def _toast(self, result: register.CheckResult) -> Toast:
+        title, message = toast_text(result)
+        buttons: list[tuple[str, Callable[[], None]]] = []
+        if len(result.new_decisions) == 1:
+            if url := download_url(result.new_decisions[0].decision):
+                buttons.append((tr("toast.download"), lambda: webbrowser.open(url)))
+        else:
+            buttons.append((tr("toast.show_list"), self._show_new_decisions_window))
+        buttons.append((tr("toast.open_register"), self.open_register_page))
+        return Toast(title, message, buttons, on_clicked=self._show_new_decisions_window)
+
+    def _show_new_decisions_window(self) -> None:
+        window = self.new_decisions_window
+        if window is not None and window.window.winfo_exists():
+            window.show()
+        else:
+            self.show_window()
+
+    def show_new_decisions(self, result: register.CheckResult, *, show: bool = True) -> None:
         """Show the new decisions; if the window is still open from an earlier check, add them on top."""
         window = self.new_decisions_window
         if window is None or not window.window.winfo_exists():
-            window = self.new_decisions_window = NewDecisionsWindow(self)
+            window = self.new_decisions_window = NewDecisionsWindow(self, hidden=not show)
         window.add(result)
-        window.show()
+        if show:
+            window.show()
 
     def open_register_page(self) -> None:
         webbrowser.open(self.page_url)
@@ -355,36 +641,40 @@ class NewDecisionsWindow:
     HEIGHT = 480
     WHEEL_EVENTS = ("<MouseWheel>", "<Button-4>", "<Button-5>")
 
-    def __init__(self, app: CheckGifApp) -> None:
+    def __init__(self, app: CheckGifApp, *, hidden: bool = False) -> None:
         self.app = app
         # Newest first: (decision, the day the check judged "today" by, when the check found it).
         self.entries: list[tuple[register.NewDecision, date, datetime | None]] = []
-        self.download_buttons: list[tuple[register.Decision, tk.Button]] = []
+        self.download_buttons: list[tuple[register.Decision, ttk.Button]] = []
         self.window = tk.Toplevel(app.root)
+        if hidden:
+            self.window.withdraw()
         center_window(self.window, self.WIDTH, self.HEIGHT)
         self.window.minsize(400, 250)
         set_window_icon(self.window, "main.ico")
         self.window.bind("<Escape>", lambda _event: self.close())
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
-        self.header = tk.Label(self.window, font=("Helvetica", 10, "bold"), anchor=tk.W)
-        self.header.pack(fill=tk.X, padx=8, pady=(8, 4))
-        buttons = tk.Frame(self.window)
-        buttons.pack(side=tk.BOTTOM, fill=tk.X, padx=8, pady=8)
-        self.open_page_button = tk.Button(buttons, command=app.open_register_page)
+        frame = ttk.Frame(self.window, padding=(12, 10))
+        frame.pack(fill=tk.BOTH, expand=True)
+        self.header = ttk.Label(frame, font=app.fonts.strong, anchor=tk.W)
+        self.header.pack(fill=tk.X, pady=(0, 6))
+        buttons = ttk.Frame(frame)
+        buttons.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+        self.open_page_button = ttk.Button(buttons, command=app.open_register_page)
         self.open_page_button.pack(side=tk.LEFT)
-        self.close_button = tk.Button(buttons, command=self.close)
+        self.close_button = ttk.Button(buttons, command=self.close)
         self.close_button.pack(side=tk.RIGHT)
 
         # The list scrolls: after a long weekend it may not fit on the screen.
-        body = tk.Frame(self.window)
-        body.pack(fill=tk.BOTH, expand=True, padx=8)
-        self.canvas = tk.Canvas(body, highlightthickness=0)
-        scrollbar = tk.Scrollbar(body, orient=tk.VERTICAL, command=self.canvas.yview)
+        body = ttk.Frame(frame)
+        body.pack(fill=tk.BOTH, expand=True)
+        self.canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.list_frame = tk.Frame(self.canvas)
+        self.list_frame = ttk.Frame(self.canvas)
         list_item = self.canvas.create_window(0, 0, window=self.list_frame, anchor=tk.NW)
         self.list_frame.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox(tk.ALL)))
         self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(list_item, width=event.width))
@@ -394,6 +684,7 @@ class NewDecisionsWindow:
         for sequence in self.WHEEL_EVENTS:
             self.window.bind(sequence, self._on_mouse_wheel)
         self._update_static_texts()
+        self.update_colours()
 
     def _update_static_texts(self) -> None:
         self.window.title(tr("decisions.title"))
@@ -405,6 +696,12 @@ class NewDecisionsWindow:
         """Rewrite the window in the current language (after it was changed in the settings)."""
         self._update_static_texts()
         self._rebuild()
+
+    def update_colours(self) -> None:
+        # The canvas is a classic Tk widget: give it the background of the theme's frames.
+        background = ttk.Style(self.window).lookup("TFrame", "background")
+        if background:
+            self.canvas.configure(background=background)
 
     def add(self, result: register.CheckResult) -> None:
         today = result.today or date.today()
@@ -418,10 +715,10 @@ class NewDecisionsWindow:
             child.destroy()
         self.download_buttons = []
         for new_decision, today, found_at in self.entries[:MAX_LISTED]:
-            item = tk.Frame(self.list_frame)
+            item = ttk.Frame(self.list_frame)
             item.pack(fill=tk.X, pady=4)
             url = download_url(new_decision.decision)
-            button = tk.Button(
+            button = ttk.Button(
                 item,
                 text=tr("decisions.download"),
                 state=tk.NORMAL if url else tk.DISABLED,
@@ -429,7 +726,7 @@ class NewDecisionsWindow:
             )
             button.pack(side=tk.RIGHT, anchor=tk.N, padx=(8, 0))
             self.download_buttons.append((new_decision.decision, button))
-            tk.Label(
+            ttk.Label(
                 item,
                 text=entry_text(new_decision, today, found_at),
                 justify=tk.LEFT,
@@ -438,7 +735,7 @@ class NewDecisionsWindow:
             ).pack(side=tk.LEFT, fill=tk.X, expand=True)
         hidden = len(self.entries) - MAX_LISTED
         if hidden > 0:
-            tk.Label(self.list_frame, text=tr("decisions.more", count=hidden), anchor=tk.W).pack(fill=tk.X, pady=4)
+            ttk.Label(self.list_frame, text=tr("decisions.more", count=hidden), anchor=tk.W).pack(fill=tk.X, pady=4)
         self.canvas.yview_moveto(0)
 
     def _on_mouse_wheel(self, event: tk.Event) -> None:
@@ -457,6 +754,7 @@ class NewDecisionsWindow:
         self.window.deiconify()
         self.window.lift()
         self.window.focus_force()
+        self.app._mark_read()
 
     def close(self) -> None:
         self.window.destroy()
@@ -476,6 +774,7 @@ class SettingsWindow:
         self.reset_after_manual = tk.IntVar(value=int(current.reset_timer_after_manual_check))
         self.confirm_exit = tk.IntVar(value=int(current.confirm_exit))
         self.language = tk.StringVar(value=current.language)
+        self.theme = tk.StringVar(value=current.theme)
         # Read from the system, not from settings.json: the entry may have been removed by hand.
         self.autostart_was_enabled = self._autostart_enabled()
         self.start_with_system = tk.IntVar(value=int(self.autostart_was_enabled))
@@ -489,73 +788,81 @@ class SettingsWindow:
             kind: tk.IntVar(value=int(register.normalize_kind(kind) not in ignored_normalized)) for kind in kinds
         }
 
-        w = self.window
-        tk.Label(w, text=tr("settings.automatic")).grid(column=0, row=0, rowspan=2, sticky=tk.W)
-        tk.Radiobutton(w, text=tr("settings.automatic.on"), variable=self.automatic_checking, value=1).grid(
-            column=1, row=0, sticky=tk.W
-        )
-        tk.Radiobutton(w, text=tr("settings.automatic.off"), variable=self.automatic_checking, value=0).grid(
-            column=1, row=1, sticky=tk.W
-        )
+        w = ttk.Frame(self.window, padding=(16, 12))
+        w.pack(fill=tk.BOTH, expand=True)
+        row = 0
 
-        tk.Label(w, text=tr("settings.interval", min=MIN_INTERVAL_SECONDS, max=MAX_INTERVAL_SECONDS)).grid(
-            column=0, row=3, sticky=tk.W
-        )
-        tk.Spinbox(w, textvariable=self.interval, from_=MIN_INTERVAL_SECONDS, to=MAX_INTERVAL_SECONDS).grid(
-            column=1, row=3
-        )
+        def section(label: str, choices: Sequence[tuple[str, tk.Variable, object]]) -> None:
+            """A label on the left and its radio buttons, one per row, on the right."""
+            nonlocal row
+            ttk.Label(w, text=label, justify=tk.LEFT).grid(
+                column=0, row=row, rowspan=len(choices), sticky=tk.NW, padx=(0, 16), pady=(6, 0)
+            )
+            for text, variable, value in choices:
+                ttk.Radiobutton(w, text=text, variable=variable, value=value).grid(
+                    column=1, row=row, sticky=tk.W, pady=1
+                )
+                row += 1
 
-        tk.Label(w, text=tr("settings.after_manual")).grid(column=0, row=4, rowspan=2, sticky=tk.W)
-        tk.Radiobutton(w, text=tr("settings.after_manual.reset"), variable=self.reset_after_manual, value=1).grid(
-            column=1, row=4, sticky=tk.W
+        section(
+            tr("settings.automatic"),
+            [
+                (tr("settings.automatic.on"), self.automatic_checking, 1),
+                (tr("settings.automatic.off"), self.automatic_checking, 0),
+            ],
         )
-        tk.Radiobutton(w, text=tr("settings.after_manual.continue"), variable=self.reset_after_manual, value=0).grid(
-            column=1, row=5, sticky=tk.W
+        ttk.Label(w, text=tr("settings.interval", min=MIN_INTERVAL_SECONDS, max=MAX_INTERVAL_SECONDS)).grid(
+            column=0, row=row, sticky=tk.W, padx=(0, 16), pady=(6, 0)
         )
-
+        ttk.Spinbox(w, textvariable=self.interval, from_=MIN_INTERVAL_SECONDS, to=MAX_INTERVAL_SECONDS, width=10).grid(
+            column=1, row=row, sticky=tk.W, pady=(6, 0)
+        )
+        row += 1
+        section(
+            tr("settings.after_manual"),
+            [
+                (tr("settings.after_manual.reset"), self.reset_after_manual, 1),
+                (tr("settings.after_manual.continue"), self.reset_after_manual, 0),
+            ],
+        )
         # Each language under its own name, so it can be found whatever language is shown now.
-        tk.Label(w, text=tr("settings.language")).grid(column=0, row=6, rowspan=2, sticky=tk.NW)
-        for row, (code, name) in enumerate(i18n.LANGUAGE_NAMES.items(), start=6):
-            tk.Radiobutton(w, text=name, variable=self.language, value=code).grid(column=1, row=row, sticky=tk.W)
-
-        tk.Label(w, text=tr("settings.confirm_exit")).grid(column=0, row=8, rowspan=2, sticky=tk.W)
-        tk.Radiobutton(w, text=tr("settings.yes"), variable=self.confirm_exit, value=1).grid(
-            column=1, row=8, sticky=tk.W
-        )
-        tk.Radiobutton(w, text=tr("settings.no"), variable=self.confirm_exit, value=0).grid(
-            column=1, row=9, sticky=tk.W
+        section(tr("settings.language"), [(name, self.language, code) for code, name in i18n.LANGUAGE_NAMES.items()])
+        section(tr("settings.theme"), [(tr(f"settings.theme.{theme}"), self.theme, theme) for theme in THEMES])
+        section(
+            tr("settings.confirm_exit"),
+            [(tr("settings.yes"), self.confirm_exit, 1), (tr("settings.no"), self.confirm_exit, 0)],
         )
 
-        tk.Label(w, text=tr("settings.autostart")).grid(column=0, row=10, sticky=tk.W)
-        self.start_with_system_box = tk.Checkbutton(
+        ttk.Label(w, text=tr("settings.autostart")).grid(column=0, row=row, sticky=tk.W, padx=(0, 16), pady=(6, 0))
+        self.start_with_system_box = ttk.Checkbutton(
             w,
             text=tr("settings.autostart.box") if app.autostart else tr("settings.autostart.unsupported"),
             variable=self.start_with_system,
             state=tk.NORMAL if app.autostart else tk.DISABLED,
         )
-        self.start_with_system_box.grid(column=1, row=10, sticky=tk.W)
+        self.start_with_system_box.grid(column=1, row=row, sticky=tk.W, pady=(6, 0))
+        row += 1
 
-        first_kind_row = 11
-        tk.Label(w, text=tr("settings.kinds"), justify=tk.LEFT).grid(
-            column=0, row=first_kind_row, rowspan=len(kinds), sticky=tk.NW
+        ttk.Label(w, text=tr("settings.kinds"), justify=tk.LEFT).grid(
+            column=0, row=row, rowspan=len(kinds), sticky=tk.NW, padx=(0, 16), pady=(6, 0)
         )
-        for row, (kind, variable) in enumerate(self.notify_about.items(), start=first_kind_row):
-            tk.Checkbutton(w, text=kind, variable=variable).grid(column=1, row=row, sticky=tk.W)
+        for kind, variable in self.notify_about.items():
+            ttk.Checkbutton(w, text=kind, variable=variable).grid(column=1, row=row, sticky=tk.W, pady=1)
+            row += 1
 
-        buttons_row = first_kind_row + len(kinds)
         # One frame for both, so a longer translation pushes the column wider instead of overlapping.
-        left_buttons = tk.Frame(w)
-        left_buttons.grid(column=0, row=buttons_row, sticky=tk.EW, padx=10, pady=10)
-        tk.Button(left_buttons, text=tr("settings.defaults"), command=self.set_defaults).pack(side=tk.LEFT)
-        tk.Button(left_buttons, text=tr("settings.close"), command=self.window.destroy).pack(
-            side=tk.RIGHT, padx=(10, 0)
+        left_buttons = ttk.Frame(w)
+        left_buttons.grid(column=0, row=row, sticky=tk.EW, pady=(16, 0))
+        ttk.Button(left_buttons, text=tr("settings.defaults"), command=self.set_defaults).pack(side=tk.LEFT)
+        ttk.Button(left_buttons, text=tr("settings.close"), command=self.window.destroy).pack(
+            side=tk.RIGHT, padx=(10, 16)
         )
-        tk.Button(w, text=tr("settings.save"), font=("Verdana", 9, "bold"), background="blue", command=self.save).grid(
-            column=1, row=buttons_row, sticky=tk.E, padx=9, pady=9
+        ttk.Button(w, text=tr("settings.save"), style=accent_button_style(w), command=self.save).grid(
+            column=1, row=row, sticky=tk.E, pady=(16, 0)
         )
         # Sized to its content (the font differs between systems), then centred.
-        w.update_idletasks()
-        center_window(w, w.winfo_reqwidth(), w.winfo_reqheight())
+        self.window.update_idletasks()
+        center_window(self.window, self.window.winfo_reqwidth(), self.window.winfo_reqheight())
 
     def set_defaults(self) -> None:
         defaults = Settings()
@@ -564,6 +871,7 @@ class SettingsWindow:
         self.reset_after_manual.set(int(defaults.reset_timer_after_manual_check))
         self.confirm_exit.set(int(defaults.confirm_exit))
         self.language.set(defaults.language)
+        self.theme.set(defaults.theme)
         self.start_with_system.set(0)
         for variable in self.notify_about.values():
             variable.set(1)
@@ -604,6 +912,7 @@ class SettingsWindow:
             confirm_exit=bool(self.confirm_exit.get()),
             ignored_decision_kinds=ignored,
             language=self.language.get(),
+            theme=self.theme.get(),
         )
         try:
             self.app.apply_settings(settings)
@@ -619,8 +928,9 @@ class SettingsWindow:
         self.window.destroy()
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    args = list(sys.argv[1:] if argv is None else argv)
     root = tk.Tk()
     CheckGifApp(
         root,
@@ -628,5 +938,7 @@ def main() -> None:
         state_file=paths.state_path(),
         legacy_settings_files=tuple(paths.legacy_settings_paths()),
         system_autostart=autostart.system_autostart(),
+        # The autostart entry starts the program in the tray (see check_gif.autostart).
+        start_hidden=autostart.MINIMIZED_FLAG in args,
     )
     root.mainloop()

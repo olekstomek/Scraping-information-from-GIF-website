@@ -444,3 +444,31 @@ def test_urls_can_be_overridden_by_env(variable: str, attribute: str) -> None:
     clean = {k: v for k, v in os.environ.items() if not k.startswith("CHECK_GIF_")}
     assert read(clean | {variable: "http://127.0.0.1:9/test.xml"}).strip() == "http://127.0.0.1:9/test.xml"
     assert read(clean).strip() == getattr(register, f"DEFAULT_{attribute}")
+
+
+class TestRecentDecisions:
+    def test_newest_first_and_later_in_the_file_first_on_the_same_day(self) -> None:
+        decisions = [decision("a", date(2026, 12, 9)), decision("b"), decision("c"), decision("d", date(2026, 1, 1))]
+
+        assert [d.key for d in register.recent_decisions(decisions)] == ["c", "b", "a", "d"]
+
+    def test_limited(self) -> None:
+        decisions = [decision(str(i), date(2026, 1, 1 + i)) for i in range(10)]
+
+        assert [d.key for d in register.recent_decisions(decisions, limit=3)] == ["9", "8", "7"]
+
+    def test_switched_off_kinds_are_left_out(self) -> None:
+        result = register.summarize(
+            register.parse_register(fixture("register.xml")), TODAY, ignored_kinds=["Wycofanie z obrotu"]
+        )
+
+        assert result.recent
+        assert all(any(kind != "Wycofanie z obrotu" for kind in d.kinds) for d in result.recent)
+
+    def test_summarize_lists_recent_ones_even_when_nothing_is_new(self) -> None:
+        decisions = register.parse_register(fixture("register.xml"))
+
+        result = register.summarize(decisions, TODAY, Seen(ALL_KEYS))
+
+        assert result.new_messages == 0
+        assert [d.key for d in result.recent][:3] == [SLOW_MAG, KROPLE_BAN, KROPLE_WITHDRAWAL]

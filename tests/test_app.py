@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import TODAY
+from tests.test_register import ALL_KEYS, ESOTKALENO, FLUCINAR, SLOW_MAG
 
 tk = pytest.importorskip("tkinter")
 
@@ -62,23 +63,6 @@ def opened_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return urls
 
 
-@pytest.fixture(scope="session")
-def tk_interpreter() -> Iterator[tk.Tk]:
-    """One hidden Tk root (one Tcl interpreter) for the whole test session.
-
-    Creating and destroying a Tk root for every test made Tk on Windows fail at random
-    with an empty TclError while creating the button image of the *next* root. The real
-    application has exactly one root for its whole life, so the tests now do the same.
-    """
-    try:
-        interpreter = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"no display available: {exc}")
-    interpreter.withdraw()
-    yield interpreter
-    interpreter.destroy()
-
-
 @pytest.fixture
 def root(tk_interpreter: tk.Tk) -> Iterator[tk.Toplevel]:
     """A fresh main window for each test: it has everything CheckGifApp uses from tk.Tk."""
@@ -110,6 +94,10 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
         settings: Settings | None = None,
         last_seen: Seen | LastSeen | str | None = None,
         system_autostart: object = None,
+        tray: object = None,
+        toasts: object = None,
+        start_hidden: bool = False,
+        system_dark: Callable[[], bool] = lambda: False,
     ) -> CheckGifApp:
         settings_file = tmp_path / "settings.json"
         if settings is not None:
@@ -125,6 +113,10 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
             url=fake_gif.url(page),
             page_url="https://rdg.example/",
             system_autostart=system_autostart,
+            tray=tray,
+            toasts=toasts,
+            start_hidden=start_hidden,
+            system_dark=system_dark,
         )
 
     return factory
@@ -151,11 +143,11 @@ def listed(app: CheckGifApp) -> str:
         return ""
     texts = []
     for item in window.list_frame.winfo_children():
-        texts += [w.cget("text") for w in (item, *item.winfo_children()) if isinstance(w, tk.Label)]
+        texts += [w.cget("text") for w in (item, *item.winfo_children()) if w.winfo_class() in ("Label", "TLabel")]
     return "\n\n".join(texts)
 
 
-def download_button(app: CheckGifApp, guid: str) -> tk.Button:
+def download_button(app: CheckGifApp, guid: str) -> tk.ttk.Button:
     (button,) = [b for d, b in app.new_decisions_window.download_buttons if d.key == guid]
     return button
 
@@ -199,7 +191,7 @@ class TestNewDecisionsWindow:
 
         buttons = app.new_decisions_window.download_buttons
         assert len(buttons) == 3
-        assert all(b.cget("state") == tk.NORMAL and b.cget("text") == "Pobierz decyzję" for _, b in buttons)
+        assert all(str(b.cget("state")) == tk.NORMAL and b.cget("text") == "Pobierz decyzję" for _, b in buttons)
 
     def test_open_register_page(self, make_app, opened_urls) -> None:
         app = make_app()
@@ -221,7 +213,7 @@ class TestNewDecisionsWindow:
         button = window.download_buttons[0][1]
         button.invoke()
 
-        assert button.cget("state") == tk.DISABLED
+        assert str(button.cget("state")) == tk.DISABLED
         assert opened_urls == []
 
     def test_decisions_of_a_later_check_are_added_on_top_of_the_open_window(self, make_app, fake_gif) -> None:
@@ -383,7 +375,7 @@ def test_check_does_not_freeze_window(make_app) -> None:
     started = time.monotonic()
     app.root.update()
     assert time.monotonic() - started < 0.5
-    assert app.check_button.cget("state") == tk.DISABLED
+    assert str(app.check_button.cget("state")) == tk.DISABLED
     assert "Sprawdzanie" in app.countdown_label.cget("text")
 
 
@@ -490,6 +482,9 @@ class FakeAutostart:
     def disable(self) -> None:
         self._set(False)
 
+    def upgrade(self) -> None:
+        self.upgraded = True
+
     def _set(self, value: bool) -> None:
         if self.fail:
             raise OSError("access denied")
@@ -566,7 +561,7 @@ class TestAutostartOption:
 
         app.open_settings()
 
-        assert app.settings_window.start_with_system_box.cget("state") == tk.DISABLED
+        assert str(app.settings_window.start_with_system_box.cget("state")) == tk.DISABLED
 
 
 def test_only_one_settings_window(make_app) -> None:
@@ -799,3 +794,351 @@ class TestLanguage:
 
         assert app.settings_window.language.get() == "pl"
         assert app.settings.language == "en"  # applied only after "Save settings"
+
+
+# --- tray icon, desktop notifications, list of recent decisions, theme -------------------------
+
+
+class FakeTray:
+    """Stands in for check_gif.tray.Tray (only one real tray icon may exist per Tk interpreter)."""
+
+    def __init__(self, shown: bool = True) -> None:
+        self.shown = shown
+        self.badge = False
+        self.tooltip = ""
+        self.destroyed = False
+        self.on_open: Callable[[], None] | None = None
+        self.menu: Callable[[], tk.Menu] | None = None
+
+    def factory(self, _root, _icon, tooltip, on_open, menu) -> FakeTray:
+        self.tooltip, self.on_open, self.menu = tooltip, on_open, menu
+        return self
+
+    def is_shown(self) -> bool:
+        return self.shown
+
+    def set_badge(self, shown: bool) -> None:
+        self.badge = shown
+
+    def set_tooltip(self, text: str) -> None:
+        self.tooltip = text
+
+    def destroy(self) -> None:
+        self.destroyed = True
+
+
+class FakeToasts:
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.sent: list[app_module.Toast] = []
+        self.closed = False
+
+    def factory(self, _root, _icon) -> FakeToasts:
+        return self
+
+    def send(self, toast, on_failed) -> None:
+        self.sent.append(toast)
+        if self.fail:
+            on_failed(RuntimeError("no notification service"))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+ALL_BUT_SLOW_MAG = ALL_KEYS - {SLOW_MAG}
+
+
+def button(toast, label: str) -> Callable[[], None]:
+    return dict(toast.buttons)[label]
+
+
+class TestNotifications:
+    def test_new_decisions_are_announced_by_a_notification_instead_of_the_window(self, make_app) -> None:
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory)
+        wait_for_check(app)
+
+        (toast,) = toasts.sent
+        assert toast.title == "3 nowe decyzje GIF"
+        assert toast.message.startswith("• Slow-Mag B6 535 mg + 5 mg, Tabletki dojelitowe (Wycofanie z obrotu,")
+        assert [label for label, _ in toast.buttons] == ["Pokaż listę", "Otwórz rejestr"]
+        # The window is ready, but hidden until the user asks for it.
+        window = app.new_decisions_window
+        assert len(window.entries) == 3
+        assert window.window.state() == "withdrawn"
+
+    def test_show_list_button_and_click_open_the_window(self, make_app) -> None:
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory)
+        wait_for_check(app)
+        toast = toasts.sent[0]
+
+        button(toast, "Pokaż listę")()
+        assert app.new_decisions_window.window.state() == "normal"
+        app.new_decisions_window.window.withdraw()
+        toast.on_clicked()
+
+        assert app.new_decisions_window.window.state() == "normal"
+
+    def test_one_decision_can_be_downloaded_from_the_notification(self, make_app, opened_urls) -> None:
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_BUT_SLOW_MAG)))
+        wait_for_check(app)
+
+        (toast,) = toasts.sent
+        assert toast.title == "Nowa decyzja GIF"
+        assert [label for label, _ in toast.buttons] == ["Pobierz decyzję", "Otwórz rejestr"]
+        button(toast, "Pobierz decyzję")()
+        button(toast, "Otwórz rejestr")()
+
+        assert opened_urls == [f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{SLOW_MAG}", "https://rdg.example/"]
+
+    def test_window_opens_when_the_notification_fails(self, make_app) -> None:
+        app = make_app(toasts=FakeToasts(fail=True).factory)
+        wait_for_check(app)
+
+        assert app.new_decisions_window.window.state() == "normal"
+
+    def test_nothing_is_announced_when_nothing_is_new(self, make_app) -> None:
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        wait_for_check(app)
+
+        assert toasts.sent == []
+        assert app.new_decisions_window is None
+
+
+class TestTray:
+    def test_new_decisions_put_a_dot_on_the_icon_until_the_window_is_shown(self, make_app) -> None:
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory, start_hidden=True)
+        wait_for_check(app)
+
+        assert tray.badge
+        assert tray.tooltip == "Check_GIF: 3 nowe decyzje"
+        assert app.root.title() == "Check_GIF (3)"
+        tray.on_open()
+
+        assert not tray.badge
+        assert tray.tooltip == "Check_GIF"
+        assert app.root.title() == "Check_GIF"
+        assert app.root.state() == "normal"
+
+    def test_opening_the_list_from_the_notification_clears_the_dot(self, make_app) -> None:
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory, start_hidden=True)
+        wait_for_check(app)
+
+        toasts.sent[0].on_clicked()
+
+        assert not tray.badge
+
+    def test_close_button_hides_the_window_into_the_tray(self, make_app, dialogs) -> None:
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        wait_for_check(app)
+
+        app.close_window()
+        app.close_window()
+
+        assert app.root.winfo_exists()
+        assert app.root.state() == "withdrawn"
+        assert "askokcancel" not in dialogs.kinds()
+        # Told once that the program keeps running.
+        assert [t.title for t in toasts.sent] == ["Check_GIF działa dalej"]
+
+    def test_close_button_quits_when_the_icon_is_not_shown(self, make_app, dialogs, root) -> None:
+        tray = FakeTray(shown=False)
+        app = make_app(tray=tray.factory)
+
+        app.close_window()
+
+        assert dialogs.kinds() == ["askokcancel"]
+        assert not root.winfo_exists()
+        assert tray.destroyed
+
+    def test_close_button_quits_without_a_tray(self, make_app, dialogs, root) -> None:
+        app = make_app(settings=Settings(confirm_exit=False))
+
+        app.close_window()
+
+        assert not root.winfo_exists()
+
+    def test_start_in_the_tray(self, make_app) -> None:
+        app = make_app(tray=FakeTray().factory, start_hidden=True)
+
+        assert app.root.state() == "withdrawn"
+
+    def test_start_in_the_tray_shows_the_window_if_no_tray_takes_the_icon(self, make_app, monkeypatch) -> None:
+        monkeypatch.setattr(app_module, "DOCK_TIMEOUT_MS", 50)
+        app = make_app(tray=FakeTray(shown=False).factory, start_hidden=True)
+        assert app.root.state() == "withdrawn"
+
+        pump_until(app.root, lambda: app.root.state() == "normal")
+
+    def test_start_hidden_without_a_tray_shows_the_window(self, make_app) -> None:
+        app = make_app(start_hidden=True)
+
+        assert app.root.state() == "normal"
+
+    def test_tray_menu(self, make_app, dialogs) -> None:
+        tray = FakeTray()
+        app = make_app(tray=tray.factory, settings=Settings(confirm_exit=False))
+        wait_for_check(app)
+
+        menu = tray.menu()
+        labels = [menu.entrycget(i, "label") for i in range(menu.index(tk.END) + 1) if menu.type(i) != "separator"]
+
+        assert labels == ["Pokaż okno", "Sprawdź teraz", "Ustawienia", "Zakończ"]
+        menu.invoke(menu.index(tk.END))
+        assert tray.destroyed
+
+    def test_quit_removes_the_icon_and_stops_notifications(self, make_app) -> None:
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory, settings=Settings(confirm_exit=False))
+
+        app.confirm_quit()
+
+        assert tray.destroyed and toasts.closed
+
+
+class TestRecentDecisionsList:
+    def rows(self, app: CheckGifApp) -> list[tuple[str, ...]]:
+        return [tuple(app.tree.item(iid, "values")) for iid in app.tree.get_children()]
+
+    def test_lists_the_newest_decisions_with_new_ones_in_bold(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        rows = self.rows(app)
+        assert rows[0] == (
+            "2026-12-10",
+            "Wycofanie z obrotu, Zakaz wprowadzania",
+            "Slow-Mag B6 535 mg + 5 mg, Tabletki dojelitowe",
+            "71/WC/ZW/2026",
+        )
+        assert len(rows) == 6
+        assert "new" in app.tree.item(SLOW_MAG, "tags")
+        assert "new" not in app.tree.item(FLUCINAR, "tags")
+
+    def test_rows_are_coloured_by_kind(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        assert "kind:Wycofanie z obrotu" in app.tree.item(SLOW_MAG, "tags")
+        assert "kind:Wstrzymanie w obrocie" in app.tree.item(ESOTKALENO, "tags")
+        assert str(app.tree.tag_configure("kind:Wycofanie z obrotu", "foreground")) == "#c42b1c"
+        assert str(app.tree.tag_configure("kind:Ponowne dopuszczenie do obrotu", "foreground")) == "#0f7b0f"
+
+    def test_download_the_selected_decision(self, make_app, opened_urls) -> None:
+        app = make_app()
+        wait_for_check(app)
+        assert str(app.download_button.cget("state")) == tk.DISABLED
+
+        app.tree.selection_set(SLOW_MAG)
+        app.root.update()
+        assert str(app.download_button.cget("state")) == tk.NORMAL
+        app.download_button.invoke()
+        app.open_page_button.invoke()
+
+        assert opened_urls == [f"https://rdg.ezdrowie.gov.pl/pobierz-decyzje/{SLOW_MAG}", "https://rdg.example/"]
+
+    def test_empty_until_the_first_successful_check(self, make_app) -> None:
+        app = make_app(page="status/500")
+        wait_for_check(app)
+
+        assert self.rows(app) == []
+        assert app.empty_label.winfo_ismapped()
+        assert app.empty_label.cget("text") == "Lista pojawi się po pierwszym udanym sprawdzeniu."
+
+    def test_unchanged_register_keeps_the_list(self, make_app, fake_gif) -> None:
+        app = make_app()
+        wait_for_check(app)
+        before = self.rows(app)
+
+        app.manual_check()  # HTTP 304 from the fake server: nothing downloaded
+        pump_until(app.root, lambda: app._pending is None)
+
+        assert self.rows(app) == before
+
+    def test_switched_off_kinds_are_not_listed(self, make_app) -> None:
+        app = make_app(settings=Settings(ignored_decision_kinds=("Wstrzymanie w obrocie",)))
+        wait_for_check(app)
+
+        assert not app.tree.exists(ESOTKALENO)
+
+    def test_column_headings_are_translated(self, make_app, dialogs) -> None:
+        app = make_app()
+        wait_for_check(app)
+        assert app.tree.heading("kind", "text") == "Rodzaj decyzji"
+
+        app.open_settings()
+        app.settings_window.language.set("en")
+        app.settings_window.save()
+
+        assert app.tree.heading("kind", "text") == "Kind of decision"
+        assert app.list_header.cget("text") == "Recent decisions in the register"
+
+
+class TestThemeSetting:
+    def test_system_theme_by_default(self, make_app) -> None:
+        app = make_app(system_dark=lambda: True)
+
+        assert app.theme.mode == "dark"
+        assert tk.ttk.Style(app.root).theme_use() == "sun-valley-dark"
+        assert str(app.tree.tag_configure("kind:Wycofanie z obrotu", "foreground")) == "#ff99a4"
+
+    def test_saved_theme_is_applied_at_once(self, make_app, dialogs, tmp_path) -> None:
+        app = make_app(system_dark=lambda: False)
+        assert app.theme.mode == "light"
+
+        app.open_settings()
+        assert app.settings_window.theme.get() == "system"
+        app.settings_window.theme.set("dark")
+        app.settings_window.save()
+
+        assert load_settings(tmp_path / "settings.json").theme == "dark"
+        assert app.theme.mode == "dark"
+        assert tk.ttk.Style(app.root).theme_use() == "sun-valley-dark"
+
+    def test_settings_window_offers_three_themes(self, make_app) -> None:
+        app = make_app()
+        app.open_settings()
+
+        frame = app.settings_window.window.winfo_children()[0]
+        texts = [w.cget("text") for w in frame.winfo_children() if w.winfo_class() == "TRadiobutton"]
+
+        assert {"Jak w systemie", "Jasny", "Ciemny"} <= set(texts)
+
+    def test_defaults_choose_the_system_theme(self, make_app) -> None:
+        app = make_app(settings=Settings(theme="dark"))
+        app.open_settings()
+
+        app.settings_window.set_defaults()
+
+        assert app.settings_window.theme.get() == "system"
+        assert app.settings.theme == "dark"
+
+
+def test_main_starts_in_the_tray_with_the_autostart_flag(monkeypatch) -> None:
+    created: list[dict] = []
+
+    class FakeTk:
+        def mainloop(self) -> None:
+            pass
+
+    monkeypatch.setattr(app_module.tk, "Tk", FakeTk)
+    monkeypatch.setattr(app_module, "CheckGifApp", lambda root, settings, **kwargs: created.append(kwargs))
+
+    app_module.main(["--minimized"])
+    app_module.main([])
+
+    assert [c["start_hidden"] for c in created] == [True, False]
+
+
+def test_old_autostart_entry_is_upgraded_at_start(make_app) -> None:
+    entry = FakeAutostart(enabled=True)
+
+    make_app(system_autostart=entry)
+
+    assert entry.upgraded

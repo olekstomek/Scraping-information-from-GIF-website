@@ -3,13 +3,14 @@
 Settings are stored as JSON with a schema version, so the format can evolve::
 
     {
-      "version": 3,
+      "version": 4,
       "automatic_checking": true,
       "interval_seconds": 1800,
       "reset_timer_after_manual_check": true,
       "confirm_exit": true,
       "ignored_decision_kinds": ["Wstrzymanie reklam"],
-      "language": "pl"
+      "language": "pl",
+      "theme": "system"
     }
 
 ``ignored_decision_kinds`` lists the kinds of decision (``<PrzyczynaNazwa>``) the user switched
@@ -19,6 +20,9 @@ Version 1 had no such field (everything was reported) and is migrated by adding 
 ``language`` is the language of the user interface (a code from ``check_gif.i18n.LANGUAGE_NAMES``).
 Version 2 had no such field; it is migrated to Polish, the default since version 3 (before, the
 program was in English only).
+
+``theme`` is the look of the windows: ``"system"`` (light or dark, as the operating system is
+set; the default), ``"light"`` or ``"dark"``. Version 3 had no such field and gets ``"system"``.
 
 Versions before 2.1 kept a plain text file with four lines (1/0, seconds, 1/0,
 1/0). Such a file is read once (:func:`Settings.from_legacy_text`) and migrated
@@ -41,11 +45,14 @@ from check_gif.storage import atomic_write_text
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 MIN_INTERVAL_SECONDS = 300
 MAX_INTERVAL_SECONDS = 3600
 DEFAULT_INTERVAL_SECONDS = 1800  # 30 minutes
+
+THEME_SYSTEM = "system"
+THEMES = (THEME_SYSTEM, "light", "dark")
 
 # Optional sign and ASCII digits only. int() alone would also accept "1_000" or
 # full-width digits, while str.isdigit() accepts "²", which int() rejects.
@@ -88,9 +95,12 @@ class Settings:
     # Kinds of decision not to notify about; empty = notify about everything.
     ignored_decision_kinds: tuple[str, ...] = ()
     language: str = DEFAULT_LANGUAGE
+    theme: str = THEME_SYSTEM
 
     def __post_init__(self) -> None:
         self.interval_seconds = clamp_interval(self.interval_seconds)
+        if self.theme not in THEMES:
+            self.theme = THEME_SYSTEM
         # E.g. a language a later version added and the user picked there: fall back to the default
         # instead of treating the whole file as corrupted.
         if not is_supported(self.language):
@@ -142,9 +152,9 @@ class Settings:
                 if not isinstance(value, list) or not all(isinstance(kind, str) for kind in value):
                     raise SettingsError(f"ignored_decision_kinds must be a list of strings, got {value!r}")
                 value = tuple(value)
-            elif field.name == "language":
+            elif field.name in ("language", "theme"):
                 if not isinstance(value, str):
-                    raise SettingsError(f"language must be a text, got {value!r}")
+                    raise SettingsError(f"{field.name} must be a text, got {value!r}")
             elif not isinstance(value, bool):
                 raise SettingsError(f"{field.name} must be true or false, got {value!r}")
             values[field.name] = value
@@ -183,6 +193,10 @@ def _migrate(data: dict[str, Any], version: int) -> dict[str, Any]:
         # Version 2 had no language choice (the program was in English); Polish is the default now.
         data["language"] = DEFAULT_LANGUAGE
         version = 3
+    if version == 3:
+        # Version 3 had the classic Tk look only; the theme follows the system by default.
+        data["theme"] = THEME_SYSTEM
+        version = 4
     return data
 
 

@@ -219,6 +219,9 @@ class CheckResult:
     today: date | None = field(default=None, compare=False)
     # Send these with the next request (see Validators).
     validators: Validators | None = field(default=None, compare=False)
+    # The newest wanted decisions of the register (new or not), newest first, for the list in the
+    # main window. None when the register was not downloaded (HTTP 304): the last list still holds.
+    recent: tuple[Decision, ...] | None = field(default=None, compare=False)
 
     @property
     def new_messages(self) -> int:
@@ -434,7 +437,25 @@ def summarize(
         new_decisions=tuple(new),
         seen=Seen(known | current),
         today=today,
+        recent=recent_decisions(decisions, ignored_kinds),
     )
+
+
+# How many decisions the main window lists (about two months of the register).
+RECENT_LIMIT = 30
+
+
+def recent_decisions(
+    decisions: Iterable[Decision], ignored_kinds: Iterable[str] = (), limit: int = RECENT_LIMIT
+) -> tuple[Decision, ...]:
+    """The ``limit`` newest decisions of the kinds the user wants, newest first.
+
+    By date; on the same day the one later in the file (published later) comes first, as in
+    the "new decisions" window."""
+    ignored_kinds = tuple(ignored_kinds)
+    wanted = [(d.issued, index, d) for index, d in enumerate(decisions) if is_wanted(d, ignored_kinds)]
+    wanted.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return tuple(d for _, _, d in wanted[:limit])
 
 
 def check_for_new_messages(
@@ -456,5 +477,10 @@ def check_for_new_messages(
         return CheckResult((), seen, checked_at=checked_at, today=today, validators=download.validators)
     result = summarize(parse_register(download.content), today, seen, ignored_kinds)
     return CheckResult(
-        result.new_decisions, result.seen, checked_at=checked_at, today=today, validators=download.validators
+        result.new_decisions,
+        result.seen,
+        checked_at=checked_at,
+        today=today,
+        validators=download.validators,
+        recent=result.recent,
     )

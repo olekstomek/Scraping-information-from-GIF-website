@@ -64,13 +64,14 @@ def test_round_trip_is_versioned_json(tmp_path: Path) -> None:
         "confirm_exit": True,
         "ignored_decision_kinds": [],
         "language": "pl",
+        "theme": "system",
     }
     assert load_settings(path) == settings
 
 
 def test_missing_fields_take_defaults_and_unknown_keys_are_ignored(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
-    path.write_text('{"version": 1, "interval_seconds": 900, "theme": "dark"}', encoding="utf-8")
+    path.write_text('{"version": 1, "interval_seconds": 900, "colour": "dark"}', encoding="utf-8")
 
     assert load_settings(path) == Settings(interval_seconds=900)
 
@@ -240,7 +241,7 @@ class TestIgnoredDecisionKinds:
 
         assert settings == Settings(interval_seconds=900, confirm_exit=False, ignored_decision_kinds=())
         save_settings(path, settings)
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 3
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 4
 
     @pytest.mark.parametrize(
         "value", ['"Wstrzymanie reklam"', "[1]", '{"Wstrzymanie reklam": true}', "null", '["ok", null]']
@@ -269,7 +270,7 @@ class TestLanguage:
         assert settings == Settings(interval_seconds=900, ignored_decision_kinds=("Wstrzymanie reklam",), language="pl")
         save_settings(path, settings)
         saved = json.loads(path.read_text(encoding="utf-8"))
-        assert saved["version"] == 3
+        assert saved["version"] == SCHEMA_VERSION
         assert saved["language"] == "pl"
 
     def test_version_1_file_is_migrated_through_every_step(self, tmp_path: Path) -> None:
@@ -294,5 +295,38 @@ class TestLanguage:
     def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
         path = tmp_path / "settings.json"
         path.write_text(f'{{"version": 3, "interval_seconds": 900, "language": {value}}}', encoding="utf-8")
+
+        assert load_settings(path) == Settings()
+
+
+class TestTheme:
+    def test_follows_the_system_by_default(self) -> None:
+        assert Settings().theme == "system"
+
+    def test_version_3_file_is_migrated_to_the_system_theme(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text('{"version": 3, "interval_seconds": 900, "language": "en"}', encoding="utf-8")
+
+        settings = load_settings(path)
+
+        assert settings == Settings(interval_seconds=900, language="en", theme="system")
+
+    @pytest.mark.parametrize("theme", ["light", "dark", "system"])
+    def test_chosen_theme_is_kept(self, tmp_path: Path, theme: str) -> None:
+        path = tmp_path / "settings.json"
+        save_settings(path, Settings(theme=theme))
+
+        assert load_settings(path).theme == theme
+
+    def test_unknown_theme_falls_back_to_system_without_losing_other_settings(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text('{"version": 4, "interval_seconds": 900, "theme": "sepia"}', encoding="utf-8")
+
+        assert load_settings(path) == Settings(interval_seconds=900, theme="system")
+
+    @pytest.mark.parametrize("value", ["1", "true", "null", '["dark"]'])
+    def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text(f'{{"version": 4, "interval_seconds": 900, "theme": {value}}}', encoding="utf-8")
 
         assert load_settings(path) == Settings()

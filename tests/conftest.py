@@ -68,3 +68,21 @@ def default_language() -> Iterator[None]:
     i18n.set_language(i18n.DEFAULT_LANGUAGE)
     yield
     i18n.set_language(i18n.DEFAULT_LANGUAGE)
+
+
+@pytest.fixture(scope="session")
+def tk_interpreter() -> Iterator[object]:
+    """One hidden Tk root (one Tcl interpreter) for the whole test session.
+
+    Creating and destroying a Tk root for every test made Tk on Windows fail at random
+    with an empty TclError while creating the button image of the *next* root. The real
+    application has exactly one root for its whole life, so the tests now do the same.
+    """
+    tk = pytest.importorskip("tkinter")
+    try:
+        interpreter = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"no display available: {exc}")
+    interpreter.withdraw()
+    yield interpreter
+    interpreter.destroy()

@@ -11,6 +11,7 @@ from check_gif.logic import (
     filter_warning,
     should_notify,
     status_text,
+    toast_text,
 )
 from check_gif.register import CheckResult, Decision, NewDecision, Product, Reason, Seen
 
@@ -194,3 +195,28 @@ class TestPolish:
         text = filter_warning(("Wstrzymanie reklam",))
         assert text.startswith("⚠ Filtr: nie wszystkie decyzje są zgłaszane")
         assert "Wycofanie z obrotu, Wstrzymanie w obrocie, Zakaz wprowadzania, Ponowne dopuszczenie" in text
+
+
+class TestToastText:
+    def test_one_decision(self) -> None:
+        result = CheckResult((new("Slow-Mag B6", 1, 1, kind="Wycofanie z obrotu"),), None)
+
+        assert toast_text(result) == ("New GIF decision", "• Slow-Mag B6 (Wycofanie z obrotu)")
+
+    def test_more_decisions_are_counted(self) -> None:
+        result = CheckResult(tuple(new(f"P{i}", i, 5) for i in range(5, 0, -1)), None)
+
+        title, message = toast_text(result)
+
+        assert title == "5 new GIF decisions"
+        assert message == "• P5\n• P4\n• P3\n… and 2 more"
+
+    def test_polish_plural(self) -> None:
+        i18n.set_language("pl")
+
+        titles = [toast_text(CheckResult(tuple(new(f"P{i}", i, n) for i in range(n)), None))[0] for n in (1, 3, 5)]
+
+        assert titles == ["Nowa decyzja GIF", "3 nowe decyzje GIF", "5 nowych decyzji GIF"]
+
+    def test_decision_without_product(self) -> None:
+        assert toast_text(CheckResult((new("", 1, 1),), None))[1] == "• (no product name)"
