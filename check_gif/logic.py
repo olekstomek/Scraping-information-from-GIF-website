@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 
-from check_gif.register import CheckResult, Decision, NewDecision
+from check_gif.register import DECISION_KINDS, CheckResult, Decision, NewDecision, normalize_kind
 
 
 class Countdown:
@@ -29,6 +29,18 @@ class Countdown:
 
     def reset(self) -> None:
         self.remaining = self.interval
+
+
+def filter_warning(ignored_kinds: tuple[str, ...]) -> str:
+    """Warning under the main window while some kinds of decision are switched off, "" otherwise."""
+    ignored = {normalize_kind(kind) for kind in ignored_kinds}
+    if not ignored:
+        return ""
+    wanted = [kind for kind in DECISION_KINDS if normalize_kind(kind) not in ignored]
+    return (
+        "⚠ Filtered: not all decisions are reported, only these kinds chosen in the settings: "
+        f"{', '.join(wanted) or '(none of the known kinds)'} (and kinds GIF may add in the future)."
+    )
 
 
 def should_notify(result: CheckResult) -> bool:

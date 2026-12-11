@@ -250,6 +250,66 @@ class TestSummarize:
         assert keys(result) == [SLOW_MAG]
 
 
+class TestIgnoredKinds:
+    @staticmethod
+    def decision(key: str, *kinds: str) -> Decision:
+        return Decision(key, TODAY, reasons=tuple(Reason(kind, (Product(key),)) for kind in kinds))
+
+    def test_ignored_kinds_are_not_reported_but_remembered(self) -> None:
+        decisions = register.parse_register(fixture("register.xml"))
+
+        result = register.summarize(decisions, TODAY, None, ["Zakaz wprowadzania"])
+
+        # Slow-Mag has a withdrawal too, so it stays; the ban-only entry is dropped.
+        assert keys(result) == [SLOW_MAG, KROPLE_WITHDRAWAL]
+        assert result.seen == Seen(ALL_KEYS)
+
+    def test_counter_counts_only_wanted_decisions(self) -> None:
+        decisions = register.parse_register(fixture("register.xml"))
+
+        result = register.summarize(decisions, TODAY, None, ["Zakaz wprowadzania"])
+
+        assert [(n.number, n.of_day) for n in result.new_decisions] == [(2, 2), (1, 2)]
+
+    def test_counter_counts_wanted_decisions_already_seen(self) -> None:
+        decisions = [
+            self.decision("A", "Wycofanie z obrotu"),
+            self.decision("B", "Wstrzymanie reklam"),
+            self.decision("C", "Wycofanie z obrotu"),
+        ]
+
+        result = register.summarize(decisions, TODAY, Seen(frozenset({"A", "B"})), ["Wstrzymanie reklam"])
+
+        assert [(n.decision.key, n.number, n.of_day) for n in result.new_decisions] == [("C", 2, 2)]
+
+    def test_decision_with_several_kinds_is_wanted_if_any_kind_is(self) -> None:
+        both = self.decision("A", "Wycofanie z obrotu", "Zakaz wprowadzania")
+
+        assert register.is_wanted(both, ["Zakaz wprowadzania"])
+        assert not register.is_wanted(both, ["Zakaz wprowadzania", "Wycofanie z obrotu"])
+
+    def test_unknown_kind_and_decision_without_kind_are_wanted(self) -> None:
+        ignored = ["Wycofanie z obrotu", "Wstrzymanie reklam"]
+
+        assert register.is_wanted(self.decision("A", "Nowy rodzaj decyzji"), ignored)
+        assert register.is_wanted(self.decision("B"), ignored)
+
+    def test_case_and_spaces_do_not_matter(self) -> None:
+        assert not register.is_wanted(self.decision("A", "Wycofanie  z Obrotu "), ["wycofanie z obrotu"])
+
+    def test_last_seen_marker_counts_all_entries_of_the_day(self) -> None:
+        """A v2.1 marker counted every row of the day, whatever its kind."""
+        decisions = [
+            self.decision("A", "Wstrzymanie reklam"),
+            self.decision("B", "Wycofanie z obrotu"),
+            self.decision("C", "Wycofanie z obrotu"),
+        ]
+
+        result = register.summarize(decisions, TODAY, LastSeen(TODAY, 2), ["Wstrzymanie reklam"])
+
+        assert [(n.decision.key, n.number, n.of_day) for n in result.new_decisions] == [("C", 2, 2)]
+
+
 class TestAgainstFakeGifServer:
     """End-to-end over real HTTP, but only to the local fake server."""
 
