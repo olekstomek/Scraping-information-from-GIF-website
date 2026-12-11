@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
-from check_gif import register
+from check_gif import i18n, register
 from check_gif.register import (
     CheckResult,
     Decision,
@@ -25,6 +25,12 @@ KROPLE_BAN = "FA1E89D8-5FFD-4CD4-BA5E-246EAEDDDF65"
 SLOW_MAG = "EF4BFBD7-B5CD-45AD-871C-54B7291A83CA"
 LATE_ENTRY = "11111111-2222-3333-4444-555555555555"
 ALL_KEYS = frozenset({FLUCINAR, ESOTKALENO, KROPLE_WITHDRAWAL, KROPLE_BAN, SLOW_MAG, LATE_ENTRY})
+
+
+@pytest.fixture(autouse=True)
+def english() -> None:
+    """These tests check the English texts; test_i18n.py and the GUI tests cover Polish."""
+    i18n.set_language("en")
 
 
 def fixture(name: str, today: date = TODAY) -> bytes:
@@ -169,6 +175,11 @@ class TestParseRegister:
     def test_empty_content(self, content: bytes) -> None:
         with pytest.raises(RegisterError, match="empty"):
             register.parse_register(content)
+
+    def test_errors_are_in_the_current_language(self) -> None:
+        i18n.set_language("pl")
+        with pytest.raises(RegisterError, match="Plik rejestru jest pusty"):
+            register.parse_register(b"")
 
 
 class TestSummarize:

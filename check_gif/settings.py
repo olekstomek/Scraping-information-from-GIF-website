@@ -3,17 +3,22 @@
 Settings are stored as JSON with a schema version, so the format can evolve::
 
     {
-      "version": 2,
+      "version": 3,
       "automatic_checking": true,
       "interval_seconds": 1800,
       "reset_timer_after_manual_check": true,
       "confirm_exit": true,
-      "ignored_decision_kinds": ["Wstrzymanie reklam"]
+      "ignored_decision_kinds": ["Wstrzymanie reklam"],
+      "language": "pl"
     }
 
 ``ignored_decision_kinds`` lists the kinds of decision (``<PrzyczynaNazwa>``) the user switched
 off; it stores what is off rather than what is on, so a kind GIF adds later is reported.
 Version 1 had no such field (everything was reported) and is migrated by adding an empty list.
+
+``language`` is the language of the user interface (a code from ``check_gif.i18n.LANGUAGE_NAMES``).
+Version 2 had no such field; it is migrated to Polish, the default since version 3 (before, the
+program was in English only).
 
 Versions before 2.1 kept a plain text file with four lines (1/0, seconds, 1/0,
 1/0). Such a file is read once (:func:`Settings.from_legacy_text`) and migrated
@@ -30,12 +35,13 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from check_gif.i18n import DEFAULT_LANGUAGE, is_supported
 from check_gif.register import DECISION_KINDS, normalize_kind
 from check_gif.storage import atomic_write_text
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIN_INTERVAL_SECONDS = 300
 MAX_INTERVAL_SECONDS = 3600
@@ -81,9 +87,14 @@ class Settings:
     confirm_exit: bool = True
     # Kinds of decision not to notify about; empty = notify about everything.
     ignored_decision_kinds: tuple[str, ...] = ()
+    language: str = DEFAULT_LANGUAGE
 
     def __post_init__(self) -> None:
         self.interval_seconds = clamp_interval(self.interval_seconds)
+        # E.g. a language a later version added and the user picked there: fall back to the default
+        # instead of treating the whole file as corrupted.
+        if not is_supported(self.language):
+            self.language = DEFAULT_LANGUAGE
         # Sorted and without duplicates (ignoring case and spaces, like the filter) or blanks, so
         # equal choices compare and save equal; a known kind is stored with its own spelling.
         canonical = {normalize_kind(kind): kind for kind in DECISION_KINDS}
@@ -131,6 +142,9 @@ class Settings:
                 if not isinstance(value, list) or not all(isinstance(kind, str) for kind in value):
                     raise SettingsError(f"ignored_decision_kinds must be a list of strings, got {value!r}")
                 value = tuple(value)
+            elif field.name == "language":
+                if not isinstance(value, str):
+                    raise SettingsError(f"language must be a text, got {value!r}")
             elif not isinstance(value, bool):
                 raise SettingsError(f"{field.name} must be true or false, got {value!r}")
             values[field.name] = value
@@ -165,6 +179,10 @@ def _migrate(data: dict[str, Any], version: int) -> dict[str, Any]:
         # Version 1 reported every kind of decision.
         data["ignored_decision_kinds"] = []
         version = 2
+    if version == 2:
+        # Version 2 had no language choice (the program was in English); Polish is the default now.
+        data["language"] = DEFAULT_LANGUAGE
+        version = 3
     return data
 
 

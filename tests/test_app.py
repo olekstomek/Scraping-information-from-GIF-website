@@ -165,19 +165,19 @@ def test_startup_check_lists_new_decisions_in_a_window(make_app, dialogs, opened
 
     wait_for_check(app)
 
-    assert app.status_label.cget("text") == "3 new messages on GIF website!"
+    assert app.status_label.cget("text") == "3 nowe komunikaty na stronie GIF!"
     assert dialogs.kinds() == []
     assert opened_urls == []
-    assert app.new_decisions_window.window.title() == "New messages in GIF"
+    assert app.new_decisions_window.window.title() == "Nowe komunikaty GIF"
     message = listed(app)
     assert re.search(
         r"• Slow-Mag B6 535 mg \+ 5 mg, Tabletki dojelitowe\n"
         r"   Wycofanie z obrotu, Zakaz wprowadzania · 71/WC/ZW/2026 · ETHIFARM Sp\. z o\.o\. Spółka Komandytowa\n"
-        r"   \(3/3 today, found at \d\d:\d\d\)",
+        r"   \(3/3 dzisiaj, znaleziono o \d\d:\d\d\)",
         message,
     )
-    assert re.search(r"   Zakaz wprowadzania · 70/WC/ZW/2026 · .*\n   \(2/3 today, found at \d\d:\d\d\)", message)
-    assert re.search(r"   Wycofanie z obrotu · 70/WC/ZW/2026 · .*\n   \(1/3 today, found at \d\d:\d\d\)", message)
+    assert re.search(r"   Zakaz wprowadzania · 70/WC/ZW/2026 · .*\n   \(2/3 dzisiaj, znaleziono o \d\d:\d\d\)", message)
+    assert re.search(r"   Wycofanie z obrotu · 70/WC/ZW/2026 · .*\n   \(1/3 dzisiaj, znaleziono o \d\d:\d\d\)", message)
     assert "FLUCINAR" not in message
 
 
@@ -199,7 +199,7 @@ class TestNewDecisionsWindow:
 
         buttons = app.new_decisions_window.download_buttons
         assert len(buttons) == 3
-        assert all(b.cget("state") == tk.NORMAL and b.cget("text") == "Download decision" for _, b in buttons)
+        assert all(b.cget("state") == tk.NORMAL and b.cget("text") == "Pobierz decyzję" for _, b in buttons)
 
     def test_open_register_page(self, make_app, opened_urls) -> None:
         app = make_app()
@@ -261,7 +261,7 @@ class TestNewDecisionsWindow:
         window._rebuild()
 
         assert len(window.download_buttons) == app_module.MAX_LISTED
-        assert f"… and {len(window.entries) - app_module.MAX_LISTED} more" in listed(app)
+        assert f"… i jeszcze {len(window.entries) - app_module.MAX_LISTED} (" in listed(app)
 
     def test_more_than_ten_decisions_all_get_a_download_button(self, make_app) -> None:
         # After a long weekend the list scrolls instead of hiding decisions without a button.
@@ -273,7 +273,7 @@ class TestNewDecisionsWindow:
         window._rebuild()
 
         assert len(window.download_buttons) == 15
-        assert "… and" not in listed(app)
+        assert "… i " not in listed(app)
 
     def test_mouse_wheel_is_bound_to_this_window_only(self, make_app) -> None:
         app = make_app()
@@ -297,7 +297,7 @@ def test_the_same_messages_are_reported_only_once(make_app, dialogs, tmp_path) -
 
     assert len(app.new_decisions_window.entries) == 3
     assert dialogs.kinds() == []
-    assert app.status_label.cget("text") == "No new messages"
+    assert app.status_label.cget("text") == "Brak nowych komunikatów"
 
 
 def test_seen_messages_are_remembered_after_restart(make_app, dialogs) -> None:
@@ -311,7 +311,7 @@ def test_seen_messages_are_remembered_after_restart(make_app, dialogs) -> None:
     wait_for_check(app)
 
     assert app.new_decisions_window is None
-    assert app.status_label.cget("text") == "No new messages"
+    assert app.status_label.cget("text") == "Brak nowych komunikatów"
 
 
 def test_decisions_published_since_the_last_check_are_reported(make_app, dialogs) -> None:
@@ -329,8 +329,8 @@ def test_decisions_published_since_the_last_check_are_reported(make_app, dialogs
     app = make_app(last_seen=seen)
     wait_for_check(app)
 
-    assert app.status_label.cget("text") == "2 new messages on GIF website!"
-    assert "(1/1 yesterday" in listed(app)
+    assert app.status_label.cget("text") == "2 nowe komunikaty na stronie GIF!"
+    assert "(1/1 wczoraj" in listed(app)
     assert "Esotkaleno 5 mg, Tabletki" in listed(app)
 
 
@@ -339,7 +339,7 @@ def test_marker_of_the_html_version_is_migrated(make_app, dialogs, tmp_path) -> 
     app = make_app(last_seen='{"version": 1, "latest_date": "2026-12-10", "count": 2}\n')
     wait_for_check(app)
 
-    assert app.status_label.cget("text") == "1 new message on GIF website!"
+    assert app.status_label.cget("text") == "1 nowy komunikat na stronie GIF!"
     assert "Slow-Mag B6" in listed(app)
     assert load_seen(tmp_path / "last_seen.json") == app.seen
     assert len(app.seen.keys) == 6
@@ -354,7 +354,7 @@ def test_unchanged_register_is_not_downloaded_again(make_app, dialogs, fake_gif)
 
     assert fake_gif.requests[-1][1].get("If-None-Match") == app.validators.etag
     assert len(app.new_decisions_window.entries) == 3
-    assert app.status_label.cget("text") == "No new messages"
+    assert app.status_label.cget("text") == "Brak nowych komunikatów"
 
 
 def test_failed_automatic_check_shows_status_without_dialog(make_app, dialogs) -> None:
@@ -362,7 +362,7 @@ def test_failed_automatic_check_shows_status_without_dialog(make_app, dialogs) -
 
     wait_for_check(app)
 
-    assert app.status_label.cget("text") == "Check failed"
+    assert app.status_label.cget("text") == "Sprawdzanie nie powiodło się"
     assert dialogs.kinds() == []
 
 
@@ -384,14 +384,14 @@ def test_check_does_not_freeze_window(make_app) -> None:
     app.root.update()
     assert time.monotonic() - started < 0.5
     assert app.check_button.cget("state") == tk.DISABLED
-    assert "Checking" in app.countdown_label.cget("text")
+    assert "Sprawdzanie" in app.countdown_label.cget("text")
 
 
 def test_disabled_automatic_checking_is_shown(make_app) -> None:
     app = make_app(settings=Settings(automatic_checking=False))
     wait_for_check(app)
 
-    assert app.countdown_label.cget("text") == "Automatic checking disabled"
+    assert app.countdown_label.cget("text") == "Automatyczne sprawdzanie wyłączone"
 
 
 def test_manual_check_resets_countdown_when_configured(make_app) -> None:
@@ -591,7 +591,7 @@ def test_quit_without_confirmation(make_app, dialogs, root) -> None:
 def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeypatch) -> None:
     app = make_app()
     wait_for_check(app)
-    assert app.status_label.cget("text") != "Check failed"
+    assert app.status_label.cget("text") != "Sprawdzanie nie powiodło się"
 
     def broken(*_: object) -> None:
         raise RuntimeError("bug")
@@ -600,7 +600,7 @@ def test_unexpected_error_is_reported_as_failed_check(make_app, dialogs, monkeyp
     app.manual_check()
     pump_until(app.root, lambda: app._pending is None)
 
-    assert app.status_label.cget("text") == "Check failed"
+    assert app.status_label.cget("text") == "Sprawdzanie nie powiodło się"
     assert dialogs.kinds()[-1] == "showerror"
 
 
@@ -611,13 +611,13 @@ class TestDecisionKinds:
         wait_for_check(app)
 
         # Slow-Mag has both kinds, so it is still reported; the ban-only entry of 70/WC/ZW is not.
-        assert app.status_label.cget("text") == "2 new messages on GIF website!"
+        assert app.status_label.cget("text") == "2 nowe komunikaty na stronie GIF!"
         message = listed(app)
         assert "Slow-Mag" in message
         assert "Wycofanie z obrotu · 70/WC/ZW/2026" in message
         assert "\n   Zakaz wprowadzania · 70/WC/ZW/2026" not in message
         # The counter speaks only of the decisions of the wanted kinds: 2 today, not 3.
-        assert "(2/2 today" in message and "(1/2 today" in message and "/3 today" not in message
+        assert "(2/2 dzisiaj" in message and "(1/2 dzisiaj" in message and "/3 dzisiaj" not in message
         assert len(load_seen(tmp_path / "last_seen.json").keys) == 6
 
     def test_ignored_decisions_are_remembered_and_not_reported_after_switching_on(
@@ -626,13 +626,13 @@ class TestDecisionKinds:
         first = make_app(settings=Settings(ignored_decision_kinds=("Wycofanie z obrotu", "Zakaz wprowadzania")))
         wait_for_check(first)
         assert first.new_decisions_window is None
-        assert first.status_label.cget("text") == "No new messages"
+        assert first.status_label.cget("text") == "Brak nowych komunikatów"
 
         app = make_app(settings=Settings(), last_seen=load_seen(tmp_path / "last_seen.json"))
         wait_for_check(app)
 
         assert app.new_decisions_window is None
-        assert app.status_label.cget("text") == "No new messages"
+        assert app.status_label.cget("text") == "Brak nowych komunikatów"
 
     def test_settings_window_saves_unticked_kinds(self, make_app, dialogs, tmp_path) -> None:
         app = make_app()
@@ -700,7 +700,7 @@ class TestDecisionKinds:
 
         text = app.filter_label.cget("text")
         assert app.filter_label.winfo_ismapped()
-        assert "not all decisions are reported" in text
+        assert "nie wszystkie decyzje są zgłaszane" in text
         assert "Wycofanie z obrotu, Wstrzymanie w obrocie, Ponowne dopuszczenie do obrotu" in text
         assert "Wstrzymanie reklam" not in text and "Zakaz wprowadzania" not in text
         # The window grew so the warning is not cut off.
@@ -722,3 +722,80 @@ class TestDecisionKinds:
         app.settings_window.save()
         app.root.update()
         assert not app.filter_label.winfo_ismapped()
+
+
+def menu_labels(app: CheckGifApp) -> list[str]:
+    # A menubar may start with a tear-off entry (it does with Tk 8.6, not with Tk 9), which has no label.
+    menu = app.root.nametowidget(app.root.cget("menu"))
+    last = menu.index(tk.END)
+    entries = range(last + 1) if last is not None else ()
+    return [menu.entrycget(i, "label") for i in entries if menu.type(i) != "tearoff"]
+
+
+class TestLanguage:
+    def test_polish_by_default(self, make_app) -> None:
+        app = make_app()
+        wait_for_check(app)
+
+        assert app.check_button.cget("text") == "Sprawdź nowe komunikaty"
+        assert menu_labels(app) == ["Opcje", "O programie"]
+        assert app.new_decisions_window.download_buttons[0][1].cget("text") == "Pobierz decyzję"
+        # Polish decimal comma: "(30,00 min)".
+        assert re.search(r"\(\d+,\d\d min\)$", app.countdown_label.cget("text"))
+
+    def test_english_from_the_settings_file(self, make_app) -> None:
+        app = make_app(settings=Settings(language="en"))
+        wait_for_check(app)
+
+        assert app.status_label.cget("text") == "3 new messages on GIF website!"
+        assert app.check_button.cget("text") == "Check new communicates"
+        assert app.new_decisions_window.window.title() == "New messages in GIF"
+        assert "(3/3 today, found at" in listed(app)
+        assert re.search(r"\(\d+\.\d\d minutes\)$", app.countdown_label.cget("text"))
+
+    def test_saved_language_is_applied_at_once(self, make_app, dialogs, tmp_path) -> None:
+        app = make_app()
+        wait_for_check(app)
+        decisions = app.new_decisions_window
+        old_menu = app.root.cget("menu")
+
+        app.open_settings()
+        assert app.settings_window.language.get() == "pl"
+        app.settings_window.language.set("en")
+        app.settings_window.save()
+
+        assert load_settings(tmp_path / "settings.json").language == "en"
+        assert app.status_label.cget("text") == "3 new messages on GIF website!"
+        assert app.check_button.cget("text") == "Check new communicates"
+        assert app.last_check_label.cget("text").startswith("Last check new information: ")
+        assert menu_labels(app) == ["Options", "About"]
+        # The menu in the old language is destroyed, not left behind in Tk.
+        assert app.root.cget("menu") != old_menu
+        assert not app.root.tk.call("winfo", "exists", old_menu)
+        assert app.new_decisions_window is decisions
+        assert decisions.window.title() == "New messages in GIF"
+        assert decisions.open_page_button.cget("text") == "Open register page"
+        assert all(b.cget("text") == "Download decision" for _, b in decisions.download_buttons)
+        assert "(3/3 today, found at" in listed(app)
+        assert dialogs.messages[-1] == "Settings saved."
+
+    def test_failed_check_status_is_translated_too(self, make_app, dialogs) -> None:
+        app = make_app(page="status/500")
+        wait_for_check(app)
+        assert app.status_label.cget("text") == "Sprawdzanie nie powiodło się"
+
+        app.open_settings()
+        app.settings_window.language.set("en")
+        app.settings_window.save()
+
+        assert app.status_label.cget("text") == "Check failed"
+
+    def test_defaults_choose_polish(self, make_app) -> None:
+        app = make_app(settings=Settings(language="en"))
+        wait_for_check(app)
+
+        app.open_settings()
+        app.settings_window.set_defaults()
+
+        assert app.settings_window.language.get() == "pl"
+        assert app.settings.language == "en"  # applied only after "Save settings"
