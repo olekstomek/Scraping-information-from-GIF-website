@@ -35,7 +35,11 @@ check_gif = ["resources/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra"
+# --capture=sys: with the default fd capture (pytest swaps the files behind fd 1/2 around every
+# test), Tk 9.0 on Windows failed now and then to create the button's PhotoImage with an empty
+# TclError (errorCode NONE; the same call succeeded right after). In 36 runs of the GUI tests on
+# windows-latest it happened in ~25% of runs with fd capture and never with sys capture or -s.
+addopts = "-ra --capture=sys"
 
 [tool.ruff]
 line-length = 120
