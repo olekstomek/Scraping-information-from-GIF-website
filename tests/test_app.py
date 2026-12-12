@@ -1105,8 +1105,12 @@ class TestThemeSetting:
         app = make_app()
         app.open_settings()
 
-        frame = app.settings_window.window.winfo_children()[0]
-        texts = [w.cget("text") for w in frame.winfo_children() if w.winfo_class() == "TRadiobutton"]
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+
+        texts = [w.cget("text") for w in widgets(app.settings_window.window) if w.winfo_class() == "TRadiobutton"]
 
         assert {"Jak w systemie", "Jasny", "Ciemny"} <= set(texts)
 

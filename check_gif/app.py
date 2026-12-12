@@ -317,6 +317,8 @@ class CheckGifApp:
         for kind in register.DECISION_KINDS:
             self.tree.tag_configure(f"kind:{kind}", foreground=self.theme.kind_colour(kind))
         self.tree.tag_configure("new", font=self.fonts.strong)
+        # Titles of the settings' sections; per theme, so set again after every switch.
+        ttk.Style(self.root).configure("TLabelframe.Label", font=self.fonts.strong)
         self.filter_label.config(foreground=self.theme.status_colour("warning"))
         self._update_status_label()
         self._update_countdown_label()
@@ -788,78 +790,90 @@ class SettingsWindow:
             kind: tk.IntVar(value=int(register.normalize_kind(kind) not in ignored_normalized)) for kind in kinds
         }
 
-        w = ttk.Frame(self.window, padding=(16, 12))
-        w.pack(fill=tk.BOTH, expand=True)
-        row = 0
+        # Four titled sections in two columns (checking, look and language, program | notifications),
+        # each option on its own row with its choices side by side, and the buttons under a line.
+        outer = ttk.Frame(self.window, padding=(16, 14))
+        outer.pack(fill=tk.BOTH, expand=True)
+        left = ttk.Frame(outer)
+        left.grid(column=0, row=0, sticky=tk.NSEW, padx=(0, 12))
+        right = ttk.Frame(outer)
+        right.grid(column=1, row=0, sticky=tk.NSEW)
+        outer.columnconfigure(0, weight=1)
+        outer.columnconfigure(1, weight=1)
 
-        def section(label: str, choices: Sequence[tuple[str, tk.Variable, object]]) -> None:
-            """A label on the left and its radio buttons, one per row, on the right."""
-            nonlocal row
-            ttk.Label(w, text=label, justify=tk.LEFT).grid(
-                column=0, row=row, rowspan=len(choices), sticky=tk.NW, padx=(0, 16), pady=(6, 0)
-            )
-            for text, variable, value in choices:
-                ttk.Radiobutton(w, text=text, variable=variable, value=value).grid(
-                    column=1, row=row, sticky=tk.W, pady=1
-                )
-                row += 1
+        def section(parent: tk.Misc, title: str) -> ttk.Labelframe:
+            frame = ttk.Labelframe(parent, text=title, padding=(12, 8))
+            frame.pack(fill=tk.BOTH, expand=parent is right, pady=(0, 12))
+            frame.columnconfigure(1, weight=1)
+            return frame
 
-        section(
+        def choices(frame: tk.Misc, row: int, label: str, variable: tk.Variable, values: Sequence[tuple[str, object]]):
+            """``label`` on the left, its radio buttons side by side on the right."""
+            ttk.Label(frame, text=label).grid(column=0, row=row, sticky=tk.W, padx=(0, 12), pady=3)
+            buttons = ttk.Frame(frame)
+            buttons.grid(column=1, row=row, sticky=tk.W, pady=3)
+            for text, value in values:
+                ttk.Radiobutton(buttons, text=text, variable=variable, value=value).pack(side=tk.LEFT, padx=(0, 12))
+
+        checking = section(left, tr("settings.section.checking"))
+        choices(
+            checking,
+            0,
             tr("settings.automatic"),
-            [
-                (tr("settings.automatic.on"), self.automatic_checking, 1),
-                (tr("settings.automatic.off"), self.automatic_checking, 0),
-            ],
+            self.automatic_checking,
+            [(tr("settings.automatic.on"), 1), (tr("settings.automatic.off"), 0)],
         )
-        ttk.Label(w, text=tr("settings.interval", min=MIN_INTERVAL_SECONDS, max=MAX_INTERVAL_SECONDS)).grid(
-            column=0, row=row, sticky=tk.W, padx=(0, 16), pady=(6, 0)
+        ttk.Label(checking, text=tr("settings.interval", min=MIN_INTERVAL_SECONDS, max=MAX_INTERVAL_SECONDS)).grid(
+            column=0, row=1, columnspan=2, sticky=tk.W, pady=(6, 2)
         )
-        ttk.Spinbox(w, textvariable=self.interval, from_=MIN_INTERVAL_SECONDS, to=MAX_INTERVAL_SECONDS, width=10).grid(
-            column=1, row=row, sticky=tk.W, pady=(6, 0)
-        )
-        row += 1
-        section(
+        ttk.Spinbox(
+            checking, textvariable=self.interval, from_=MIN_INTERVAL_SECONDS, to=MAX_INTERVAL_SECONDS, width=10
+        ).grid(column=0, row=2, columnspan=2, sticky=tk.W, pady=(0, 6))
+        choices(
+            checking,
+            3,
             tr("settings.after_manual"),
-            [
-                (tr("settings.after_manual.reset"), self.reset_after_manual, 1),
-                (tr("settings.after_manual.continue"), self.reset_after_manual, 0),
-            ],
-        )
-        # Each language under its own name, so it can be found whatever language is shown now.
-        section(tr("settings.language"), [(name, self.language, code) for code, name in i18n.LANGUAGE_NAMES.items()])
-        section(tr("settings.theme"), [(tr(f"settings.theme.{theme}"), self.theme, theme) for theme in THEMES])
-        section(
-            tr("settings.confirm_exit"),
-            [(tr("settings.yes"), self.confirm_exit, 1), (tr("settings.no"), self.confirm_exit, 0)],
+            self.reset_after_manual,
+            [(tr("settings.after_manual.reset"), 1), (tr("settings.after_manual.continue"), 0)],
         )
 
-        ttk.Label(w, text=tr("settings.autostart")).grid(column=0, row=row, sticky=tk.W, padx=(0, 16), pady=(6, 0))
+        look = section(left, tr("settings.section.look"))
+        # Each language under its own name, so it can be found whatever language is shown now.
+        choices(look, 0, tr("settings.language"), self.language, list((n, c) for c, n in i18n.LANGUAGE_NAMES.items()))
+        choices(look, 1, tr("settings.theme"), self.theme, [(tr(f"settings.theme.{t}"), t) for t in THEMES])
+
+        program = section(left, tr("settings.section.program"))
+        choices(
+            program,
+            0,
+            tr("settings.confirm_exit"),
+            self.confirm_exit,
+            [(tr("settings.yes"), 1), (tr("settings.no"), 0)],
+        )
+        ttk.Label(program, text=tr("settings.autostart")).grid(column=0, row=1, sticky=tk.W, padx=(0, 12), pady=3)
         self.start_with_system_box = ttk.Checkbutton(
-            w,
+            program,
             text=tr("settings.autostart.box") if app.autostart else tr("settings.autostart.unsupported"),
             variable=self.start_with_system,
             state=tk.NORMAL if app.autostart else tk.DISABLED,
         )
-        self.start_with_system_box.grid(column=1, row=row, sticky=tk.W, pady=(6, 0))
-        row += 1
+        self.start_with_system_box.grid(column=1, row=1, sticky=tk.W, pady=3)
 
-        ttk.Label(w, text=tr("settings.kinds"), justify=tk.LEFT).grid(
-            column=0, row=row, rowspan=len(kinds), sticky=tk.NW, padx=(0, 16), pady=(6, 0)
-        )
+        notifications = section(right, tr("settings.section.kinds"))
         for kind, variable in self.notify_about.items():
-            ttk.Checkbutton(w, text=kind, variable=variable).grid(column=1, row=row, sticky=tk.W, pady=1)
-            row += 1
+            ttk.Checkbutton(notifications, text=kind, variable=variable).pack(anchor=tk.W, pady=3)
+        ttk.Label(
+            notifications, text=tr("settings.kinds.note"), font=app.fonts.caption, wraplength=260, justify=tk.LEFT
+        ).pack(anchor=tk.W, pady=(8, 0))
 
-        # One frame for both, so a longer translation pushes the column wider instead of overlapping.
-        left_buttons = ttk.Frame(w)
-        left_buttons.grid(column=0, row=row, sticky=tk.EW, pady=(16, 0))
-        ttk.Button(left_buttons, text=tr("settings.defaults"), command=self.set_defaults).pack(side=tk.LEFT)
-        ttk.Button(left_buttons, text=tr("settings.close"), command=self.window.destroy).pack(
-            side=tk.RIGHT, padx=(10, 16)
+        ttk.Separator(outer).grid(column=0, row=1, columnspan=2, sticky=tk.EW, pady=(0, 12))
+        buttons = ttk.Frame(outer)
+        buttons.grid(column=0, row=2, columnspan=2, sticky=tk.EW)
+        ttk.Button(buttons, text=tr("settings.defaults"), command=self.set_defaults).pack(side=tk.LEFT)
+        ttk.Button(buttons, text=tr("settings.save"), style=accent_button_style(outer), command=self.save).pack(
+            side=tk.RIGHT
         )
-        ttk.Button(w, text=tr("settings.save"), style=accent_button_style(w), command=self.save).grid(
-            column=1, row=row, sticky=tk.E, pady=(16, 0)
-        )
+        ttk.Button(buttons, text=tr("settings.close"), command=self.window.destroy).pack(side=tk.RIGHT, padx=(0, 8))
         # Sized to its content (the font differs between systems), then centred.
         self.window.update_idletasks()
         center_window(self.window, self.window.winfo_reqwidth(), self.window.winfo_reqheight())
