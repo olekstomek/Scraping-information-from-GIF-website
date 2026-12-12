@@ -66,6 +66,11 @@ In the program window you can also see when the last message check took place (a
 
 The program is in Polish by default; this README names the English texts, with the Polish ones in brackets where it helps to find them. The settings are in the menu "Options" > "Settings" ("Opcje" > "Ustawienia").
 
+The menu "Help" ("Pomoc") has:
+- "How to use the program" ("Jak korzystać z programu", also F1): a window that describes the program - where the data comes from, checking (every 30 minutes by default), the list and downloading, notifications, the tray icon, the kinds of decision, the settings, autostart and the folder with the program's files,
+- "Report a problem…" ("Zgłoś problem…"): opens the project's [issues on GitHub](https://github.com/olekstomek/Scraping-information-from-GIF-website/issues) in the browser,
+- "About Check_GIF" ("O programie"): version, features, licence, link to the source code and the versions of Python, Tk and the system (worth adding to a bug report).
+
 In the settings you can:
 - you can choose the look of the program ("Wygląd" / "Appearance"): "As in the system" ("Jak w systemie", the default), "Light" ("Jasny") or "Dark" ("Ciemny"). It is applied as soon as you save the settings,
 - you can choose the language of the program ("Język" / "Language"): Polski (the default) or English. The change is applied as soon as you click "Save settings" ("Zapisz ustawienia"): the main window and an open window of new decisions switch to the new language right away, no restart needed. The names of the kinds of decision are always shown as the register gives them (in Polish),

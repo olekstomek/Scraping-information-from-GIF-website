@@ -12,6 +12,7 @@ background and is quit from the tray menu or Options > Exit.
 from __future__ import annotations
 
 import logging
+import platform
 import sys
 import threading
 import tkinter as tk
@@ -23,7 +24,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
-from check_gif import autostart, i18n, paths, register
+from check_gif import __version__, autostart, i18n, paths, register
 from check_gif.i18n import tr, tr_plural
 from check_gif.logic import (
     MAX_LISTED,
@@ -57,6 +58,7 @@ POLL_MS = 100
 # asynchronously, and there may be no tray at all) before showing the window after all.
 DOCK_TIMEOUT_MS = 3000
 REPOSITORY_URL = "https://github.com/olekstomek/Scraping-information-from-GIF-website"
+ISSUES_URL = f"{REPOSITORY_URL}/issues"
 
 TrayFactory = Callable[..., Tray | None]
 ToastsFactory = Callable[..., Toasts | None]
@@ -166,6 +168,8 @@ class CheckGifApp:
         self.validators: register.Validators | None = None
         self.settings_window: SettingsWindow | None = None
         self.new_decisions_window: NewDecisionsWindow | None = None
+        self.help_window: HelpWindow | None = None
+        self.about_window: AboutWindow | None = None
         self._pending: Future[register.CheckResult] | None = None
         # What the status line shows, kept so it can be shown again in another language:
         # None = nothing checked yet, a CheckResult, or an exception of the failed check.
@@ -192,6 +196,7 @@ class CheckGifApp:
         set_window_icon(root, "main.ico")
         root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.bind("<FocusIn>", lambda _event: self._mark_read_if_visible(), add="+")
+        self.bind_help_key(root)
 
         self._build_main_window()
         self._on_theme_changed(self.theme.mode or "light")
@@ -323,9 +328,9 @@ class CheckGifApp:
         self.filter_label.config(foreground=self.theme.status_colour("warning"))
         self._update_status_label()
         self._update_countdown_label()
-        window = self.new_decisions_window
-        if window is not None and window.window.winfo_exists():
-            window.update_colours()
+        for window in (self.new_decisions_window, self.help_window):
+            if window is not None and window.window.winfo_exists():
+                window.update_colours()
 
     # --- texts ------------------------------------------------------------
     def _update_texts(self) -> None:
@@ -371,7 +376,12 @@ class CheckGifApp:
         options.add_separator()
         options.add_command(label=tr("menu.exit"), command=self.confirm_quit)
         menubar.add_cascade(label=tr("menu.options"), menu=options)
-        menubar.add_command(label=tr("menu.about"), command=self.about)
+        help_menu = tk.Menu(menubar, tearoff=0)
+        help_menu.add_command(label=tr("menu.help.guide"), command=self.show_help, accelerator="F1")
+        help_menu.add_command(label=tr("menu.report"), command=self.report_problem)
+        help_menu.add_separator()
+        help_menu.add_command(label=tr("menu.about"), command=self.about)
+        menubar.add_cascade(label=tr("menu.help"), menu=help_menu)
         return menubar
 
     def _tray_menu(self) -> tk.Menu:
@@ -388,7 +398,38 @@ class CheckGifApp:
         return menu
 
     def about(self) -> None:
-        messagebox.showinfo(tr("about.title"), tr("about.text", url=REPOSITORY_URL), parent=self.root)
+        if self.about_window is not None and self.about_window.window.winfo_exists():
+            self.about_window.show()
+            return
+        self.about_window = AboutWindow(self)
+
+    def show_help(self) -> None:
+        if self.help_window is not None and self.help_window.window.winfo_exists():
+            self.help_window.show()
+            return
+        self.help_window = HelpWindow(self)
+
+    def bind_help_key(self, window: tk.Misc) -> None:
+        """F1 opens the help from ``window`` (each window of the program, not only the main one)."""
+        window.bind("<F1>", lambda _event: self.show_help())
+
+    def open_url(self, url: str, parent: tk.Misc | None = None) -> None:
+        """Open ``url`` in the browser. Where no browser can be opened, copy it to the clipboard
+        and show it, so the user is not left with a click that silently did nothing."""
+        try:
+            opened = webbrowser.open(url)
+        except webbrowser.Error:
+            opened = False
+        if opened:
+            return
+        log.warning("Cannot open a browser for %s", url)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(url)
+        messagebox.showinfo(tr("browser.failed.title"), tr("browser.failed.text", url=url), parent=parent or self.root)
+
+    def report_problem(self, parent: tk.Misc | None = None) -> None:
+        """Open the project's GitHub issues in the browser, where a problem can be reported."""
+        self.open_url(ISSUES_URL, parent)
 
     def open_settings(self) -> None:
         if self.settings_window is not None and self.settings_window.window.winfo_exists():
@@ -415,9 +456,9 @@ class CheckGifApp:
             # decisions are rewritten (the settings window closes after saving anyway).
             i18n.set_language(settings.language)
             self._update_texts()
-            window = self.new_decisions_window
-            if window is not None and window.window.winfo_exists():
-                window.update_texts()
+            for window in (self.new_decisions_window, self.help_window, self.about_window):
+                if window is not None and window.window.winfo_exists():
+                    window.update_texts()
         else:
             self._update_countdown_label()
             self._update_filter_label()
@@ -660,6 +701,198 @@ class CheckGifApp:
             log.error("Cannot write %s: %s", self.state_file, exc)
 
 
+class HelpWindow:
+    """How to use the program: a scrollable, read-only text in sections, in the current language."""
+
+    SECTIONS = (
+        "intro",
+        "source",
+        "checking",
+        "list",
+        "notifications",
+        "tray",
+        "kinds",
+        "settings",
+        "autostart",
+        "files",
+        "problems",
+    )
+    WIDTH = 680
+    HEIGHT = 560
+
+    def __init__(self, app: CheckGifApp) -> None:
+        self.app = app
+        self.window = tk.Toplevel(app.root)
+        center_window(self.window, self.WIDTH, self.HEIGHT)
+        self.window.minsize(420, 300)
+        set_window_icon(self.window, "main.ico")
+        self.window.bind("<Escape>", lambda _event: self.close())
+        app.bind_help_key(self.window)
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+
+        frame = ttk.Frame(self.window, padding=(12, 10))
+        frame.pack(fill=tk.BOTH, expand=True)
+        buttons = ttk.Frame(frame)
+        buttons.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+        self.report_button = ttk.Button(buttons, command=lambda: app.report_problem(self.window))
+        self.report_button.pack(side=tk.LEFT)
+        self.close_button = ttk.Button(buttons, command=self.close)
+        self.close_button.pack(side=tk.RIGHT)
+
+        body = ttk.Frame(frame)
+        body.pack(fill=tk.BOTH, expand=True)
+        self.text = tk.Text(
+            body,
+            wrap=tk.WORD,
+            relief=tk.FLAT,
+            borderwidth=0,
+            highlightthickness=0,
+            padx=6,
+            pady=4,
+            cursor="arrow",
+            font=app.fonts.body,
+            spacing2=2,
+        )
+        scrollbar = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.text.yview)
+        self.text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.text.tag_configure("heading", font=app.fonts.strong, spacing1=10, spacing3=4)
+        self.update_texts()
+        self.update_colours()
+        self.close_button.focus_set()
+
+    def values(self) -> dict[str, object]:
+        """The numbers and paths the help text mentions: taken from the program, so they stay true."""
+        return {
+            "default_minutes": DEFAULT_INTERVAL_SECONDS // 60,
+            "min_minutes": MIN_INTERVAL_SECONDS // 60,
+            "max_minutes": MAX_INTERVAL_SECONDS // 60,
+            "recent": register.RECENT_LIMIT,
+            "config_dir": self.app.settings_file.parent,
+        }
+
+    def update_texts(self) -> None:
+        self.window.title(tr("help.title"))
+        self.report_button.config(text=tr("help.report"))
+        self.close_button.config(text=tr("help.close"))
+        values = self.values()
+        self.text.configure(state=tk.NORMAL)
+        self.text.delete("1.0", tk.END)
+        for index, section in enumerate(self.SECTIONS):
+            if index:
+                self.text.insert(tk.END, "\n")
+            self.text.insert(tk.END, tr(f"help.{section}.title") + "\n", "heading")
+            self.text.insert(tk.END, tr(f"help.{section}.text", **values) + "\n")
+        self.text.configure(state=tk.DISABLED)
+        self.text.yview_moveto(0)
+
+    def update_colours(self) -> None:
+        # The text is a classic Tk widget: give it the colours of the theme's frames and labels.
+        style = ttk.Style(self.window)
+        background = style.lookup("TFrame", "background")
+        foreground = style.lookup("TLabel", "foreground")
+        if background:
+            self.text.configure(background=background)
+        if foreground:
+            self.text.configure(foreground=foreground)
+
+    def content(self) -> str:
+        return self.text.get("1.0", "end-1c")
+
+    def show(self) -> None:
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self) -> None:
+        self.window.destroy()
+
+
+def environment_text(widget: tk.Misc) -> str:
+    """Python, Tk and system versions: what a bug report needs, shown in the About window."""
+    try:
+        tk_version = str(widget.tk.call("info", "patchlevel"))
+    except tk.TclError:
+        tk_version = str(tk.TkVersion)
+    system = " ".join(part for part in (platform.system(), platform.release()) if part) or sys.platform
+    return tr("about.environment", python=platform.python_version(), tk=tk_version, system=system)
+
+
+class AboutWindow:
+    """Name, version, features, licence and links of the program."""
+
+    WIDTH = 520
+    WRAP = WIDTH - 48
+
+    def __init__(self, app: CheckGifApp) -> None:
+        self.app = app
+        self.window = tk.Toplevel(app.root)
+        self.window.resizable(False, False)
+        set_window_icon(self.window, "main.ico")
+        self.window.bind("<Escape>", lambda _event: self.close())
+        app.bind_help_key(self.window)
+        # Centred when it opens; later (another language) only its height changes, it stays where it is.
+        self.placed = False
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+
+        frame = ttk.Frame(self.window, padding=(20, 16))
+        frame.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(frame, text="Check_GIF", font=app.fonts.title, anchor=tk.W).pack(fill=tk.X)
+        self.version_label = ttk.Label(frame, font=app.fonts.caption, anchor=tk.W)
+        self.version_label.pack(fill=tk.X, pady=(0, 10))
+        self.description_label = ttk.Label(frame, justify=tk.LEFT, anchor=tk.W, wraplength=self.WRAP)
+        self.description_label.pack(fill=tk.X)
+        self.features_label = ttk.Label(frame, justify=tk.LEFT, anchor=tk.W, wraplength=self.WRAP)
+        self.features_label.pack(fill=tk.X, pady=(10, 10))
+        self.url_label = ttk.Label(frame, text=REPOSITORY_URL, font=app.fonts.caption, anchor=tk.W)
+        self.url_label.pack(fill=tk.X)
+        self.license_label = ttk.Label(frame, font=app.fonts.caption, anchor=tk.W)
+        self.license_label.pack(fill=tk.X)
+        self.environment_label = ttk.Label(frame, font=app.fonts.caption, anchor=tk.W)
+        self.environment_label.pack(fill=tk.X)
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill=tk.X, pady=(16, 0))
+        self.source_button = ttk.Button(
+            buttons, command=lambda: app.open_url(REPOSITORY_URL, self.window), style=accent_button_style(self.window)
+        )
+        self.source_button.pack(side=tk.LEFT)
+        self.report_button = ttk.Button(buttons, command=lambda: app.report_problem(self.window))
+        self.report_button.pack(side=tk.LEFT, padx=(8, 0))
+        self.close_button = ttk.Button(buttons, command=self.close)
+        self.close_button.pack(side=tk.RIGHT)
+        self.update_texts()
+        self.close_button.focus_set()
+
+    def update_texts(self) -> None:
+        self.window.title(tr("about.title"))
+        self.version_label.config(text=tr("about.version", version=__version__))
+        self.description_label.config(text=tr("about.description"))
+        self.features_label.config(text=tr("about.features", default_minutes=DEFAULT_INTERVAL_SECONDS // 60))
+        self.license_label.config(text=tr("about.license"))
+        self.environment_label.config(text=environment_text(self.window))
+        self.source_button.config(text=tr("about.source"))
+        self.report_button.config(text=tr("about.report"))
+        self.close_button.config(text=tr("about.close"))
+        # Its height follows the texts (another language may need more lines).
+        self.window.update_idletasks()
+        height = self.window.winfo_reqheight()
+        if self.placed:
+            self.window.geometry(f"{self.WIDTH}x{height}")
+        else:
+            center_window(self.window, self.WIDTH, height)
+            self.placed = True
+
+    def show(self) -> None:
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self) -> None:
+        self.window.destroy()
+
+
 class NewDecisionsWindow:
     """Lists the new decisions, each with a "Download decision" button.
 
@@ -685,6 +918,7 @@ class NewDecisionsWindow:
         self.window.minsize(400, 250)
         set_window_icon(self.window, "main.ico")
         self.window.bind("<Escape>", lambda _event: self.close())
+        app.bind_help_key(self.window)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
         frame = ttk.Frame(self.window, padding=(12, 10))
@@ -801,6 +1035,7 @@ class SettingsWindow:
         self.window.title(tr("settings.title"))
         self.window.resizable(False, False)
         set_window_icon(self.window, "settings.ico")
+        app.bind_help_key(self.window)
 
         self.automatic_checking = tk.IntVar(value=int(current.automatic_checking))
         self.interval = tk.StringVar(value=str(current.interval_seconds))
