@@ -72,6 +72,7 @@ class TestTheme:
 
     def test_system_choice_follows_a_change_of_the_system(self, interpreter, monkeypatch) -> None:
         monkeypatch.setattr(theme, "FOLLOW_SYSTEM_MS", 10)
+        monkeypatch.setattr(theme, "ANSWER_POLL_MS", 10)
         dark = [False]
         changes: list[str] = []
         applied = theme.Theme(interpreter, changes.append, system_dark=lambda: dark[0])
@@ -86,6 +87,50 @@ class TestTheme:
 
         assert changes == [LIGHT, DARK]
         applied.stop()
+
+    def test_system_is_asked_outside_the_tk_thread(self, interpreter, monkeypatch) -> None:
+        """darkdetect may run gsettings and the portal needs D-Bus: a slow answer must not freeze Tk."""
+        import threading
+        import time
+
+        monkeypatch.setattr(theme, "FOLLOW_SYSTEM_MS", 10)
+        monkeypatch.setattr(theme, "ANSWER_POLL_MS", 10)
+        threads: list[threading.Thread] = []
+        release = threading.Event()
+
+        def system_dark() -> bool:
+            threads.append(threading.current_thread())
+            if len(threads) > 1:  # the first call is apply()'s own
+                release.wait(5)
+            return True
+
+        changes: list[str] = []
+        applied = theme.Theme(interpreter, changes.append, system_dark=system_dark)
+        applied.apply("system")
+        assert changes == [DARK]
+
+        deadline = time.monotonic() + 5
+        while len(threads) < 2:
+            assert time.monotonic() < deadline
+            interpreter.update()  # Tk keeps running while the worker waits
+            time.sleep(0.01)
+        assert threads[1] is not threading.main_thread()
+        release.set()
+        applied.stop()
+
+    def test_switching_to_a_fixed_choice_ignores_a_late_answer(self, interpreter, monkeypatch) -> None:
+        monkeypatch.setattr(theme, "FOLLOW_SYSTEM_MS", 10)
+        monkeypatch.setattr(theme, "ANSWER_POLL_MS", 10)
+        changes: list[str] = []
+        applied = theme.Theme(interpreter, changes.append, system_dark=lambda: True)
+        applied.apply("system")
+        applied.apply("light")
+        for _ in range(20):
+            interpreter.update()
+            interpreter.after(10)
+
+        assert changes == [DARK, LIGHT]
+        assert applied._after is None
 
     def test_fixed_choice_does_not_ask_the_system(self, interpreter) -> None:
         def system_dark() -> bool:
@@ -106,3 +151,24 @@ class TestTheme:
             assert font.nametofont(name, root=interpreter).cget("family").casefold() in families
         strong = font.nametofont("SunValleyBodyStrongFont", root=interpreter)
         assert "Semibold" in strong.cget("family") or strong.cget("weight") == "bold"
+
+
+@pytest.mark.parametrize(
+    ("scheme", "darkdetect_dark", "expected"),
+    [(1, False, True), (2, True, False), (0, True, True), (None, False, False)],
+)
+def test_linux_asks_the_desktop_portal_first(monkeypatch, scheme, darkdetect_dark, expected) -> None:
+    import types
+
+    monkeypatch.setattr(theme.sys, "platform", "linux")
+    monkeypatch.setattr(theme, "portal_color_scheme", lambda: scheme)
+    monkeypatch.setitem(__import__("sys").modules, "darkdetect", types.SimpleNamespace(isDark=lambda: darkdetect_dark))
+
+    assert theme.system_is_dark() is expected
+
+
+def test_portal_without_a_session_bus_gives_none(monkeypatch) -> None:
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    monkeypatch.setenv("DISPLAY", "")
+
+    assert theme.portal_color_scheme() is None

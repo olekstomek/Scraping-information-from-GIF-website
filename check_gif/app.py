@@ -171,7 +171,8 @@ class CheckGifApp:
         # None = nothing checked yet, a CheckResult, or an exception of the failed check.
         self._last_outcome: register.CheckResult | Exception | None = None
         self._last_check_time: datetime | None = None
-        # The list of the main window: the newest decisions of the last download.
+        # Every decision of the last download, and the newest wanted ones listed in the main window.
+        self.decisions: tuple[register.Decision, ...] = ()
         self.recent: tuple[register.Decision, ...] = ()
         # Keys of the decisions reported since the program started (shown in bold) and of those
         # the user has not looked at yet (the red dot on the tray icon).
@@ -401,10 +402,14 @@ class CheckGifApp:
         save_settings(self.settings_file, settings)
         language_changed = settings.language != self.settings.language
         theme_changed = settings.theme != self.settings.theme
+        kinds_changed = settings.ignored_decision_kinds != self.settings.ignored_decision_kinds
         self.settings = settings
         self.countdown.interval = settings.interval_seconds
         if theme_changed:
             self.theme.apply(settings.theme)
+        if kinds_changed:
+            # The list shows the kinds wanted now, without waiting for the next check.
+            self._refresh_list()
         if language_changed:
             # The new language is used right away: the main window and an open list of new
             # decisions are rewritten (the settings window closes after saving anyway).
@@ -469,6 +474,16 @@ class CheckGifApp:
         self.root.destroy()
 
     # --- unread decisions (tray dot) ---------------------------------------
+    def main_window_in_view(self) -> bool:
+        """Whether the main window is shown and has the keyboard focus (the user is at it)."""
+        try:
+            if self.root.state() != "normal":
+                return False
+            focus = self.root.focus_displayof()
+        except tk.TclError, KeyError:  # KeyError: focus in a window Tkinter did not create
+            return False
+        return focus is not None and focus.winfo_toplevel() == self.root
+
     def _mark_read_if_visible(self) -> None:
         if self.root.winfo_exists() and self.root.state() == "normal":
             self._mark_read()
@@ -477,6 +492,12 @@ class CheckGifApp:
         if self.unread_keys:
             self.unread_keys.clear()
             self._update_unread()
+        # The hidden list prepared for a notification holds only what the user has not seen yet:
+        # once they have looked, the next notification starts a new one.
+        window = self.new_decisions_window
+        if window is not None and not window.shown and window.window.winfo_exists():
+            window.close()
+            self.new_decisions_window = None
 
     def _update_unread(self) -> None:
         count = len(self.unread_keys)
@@ -573,13 +594,20 @@ class CheckGifApp:
         if notify:
             keys = {n.decision.key for n in result.new_decisions}
             self.new_keys |= keys
-            self.unread_keys |= keys
-        if result.recent is not None:
-            self.recent = result.recent
-        self._update_list()
-        if notify:
+            # Read already if the user is looking at the main window right now.
+            if not self.main_window_in_view():
+                self.unread_keys |= keys
+            # Announce first: the decisions are already stored as seen, so nothing that goes wrong
+            # with the list below may keep the user from hearing about them.
             self.announce_new_decisions(result)
             self._update_unread()
+        if result.decisions is not None:
+            self.decisions = result.decisions
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        self.recent = register.recent_decisions(self.decisions, self.settings.ignored_decision_kinds)
+        self._update_list()
 
     def announce_new_decisions(self, result: register.CheckResult) -> None:
         """A desktop notification where possible; otherwise (or if it fails) the window."""
@@ -649,6 +677,8 @@ class NewDecisionsWindow:
         self.entries: list[tuple[register.NewDecision, date, datetime | None]] = []
         self.download_buttons: list[tuple[register.Decision, ttk.Button]] = []
         self.window = tk.Toplevel(app.root)
+        # False while it waits, hidden, for a click on the notification.
+        self.shown = not hidden
         if hidden:
             self.window.withdraw()
         center_window(self.window, self.WIDTH, self.HEIGHT)
@@ -753,6 +783,7 @@ class NewDecisionsWindow:
 
     def show(self) -> None:
         # Like the old message box: come to the front, the user should notice new decisions.
+        self.shown = True
         self.window.deiconify()
         self.window.lift()
         self.window.focus_force()

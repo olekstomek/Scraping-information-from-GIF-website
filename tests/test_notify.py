@@ -1,5 +1,6 @@
 """Desktop notifications: desktop-notifier runs in its own asyncio loop, callbacks come back to Tk."""
 
+import sys
 import time
 
 import pytest
@@ -11,16 +12,24 @@ tk = pytest.importorskip("tkinter")
 
 
 class FakeNotifier:
-    """Records what desktop-notifier's DesktopNotifier.send would show."""
+    """Behaves like desktop-notifier's DesktopNotifier: a notification the system does not take
+    raises nothing, it is only logged, and on_dispatched is not called (``shown=False``)."""
 
-    def __init__(self, fail: Exception | None = None) -> None:
+    def __init__(self, shown: bool = True, authorised: bool = True, fail: Exception | None = None) -> None:
+        self.shown = shown
+        self.authorised = authorised
         self.fail = fail
         self.sent: list[dict] = []
+
+    async def has_authorisation(self) -> bool:
+        return self.authorised
 
     async def send(self, **kwargs) -> str:
         if self.fail is not None:
             raise self.fail
         self.sent.append(kwargs)
+        if self.shown:
+            kwargs["on_dispatched"]()
         return "id"
 
 
@@ -82,6 +91,50 @@ def test_failure_is_reported_in_the_tk_thread(toasts, tk_interpreter) -> None:
         future.result(timeout=5)
     pump(tk_interpreter, lambda: failures)
     assert str(failures[0]) == "no notification service"
+
+
+def test_notification_not_taken_by_the_system_counts_as_failed(toasts, tk_interpreter) -> None:
+    # The real library only logs "Notification failed" (e.g. no notification service on D-Bus).
+    failures: list[Exception] = []
+    sender = toasts(FakeNotifier(shown=False))
+
+    future = sender.send(Toast("t", "m"), on_failed=failures.append)
+
+    with pytest.raises(notify.NotificationError):
+        future.result(timeout=5)
+    pump(tk_interpreter, lambda: failures)
+    assert isinstance(failures[0], notify.NotificationError)
+
+
+def test_notifications_switched_off_for_the_app_count_as_failed(toasts, tk_interpreter) -> None:
+    failures: list[Exception] = []
+    notifier = FakeNotifier(authorised=False)
+    sender = toasts(notifier)
+
+    sender.send(Toast("t", "m"), on_failed=failures.append)
+
+    pump(tk_interpreter, lambda: failures)
+    assert "switched off" in str(failures[0])
+    assert notifier.sent == []
+
+
+def test_real_desktop_notifier_without_a_notification_service_counts_as_failed(
+    toasts, tk_interpreter, monkeypatch
+) -> None:
+    """The real library, with no D-Bus session to reach: it raises nothing, the toast must still fail."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("D-Bus backend only")
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    monkeypatch.setenv("DISPLAY", "")
+    failures: list[Exception] = []
+    sender = Toasts(tk_interpreter)
+    try:
+        sender.send(Toast("t", "m"), on_failed=failures.append)
+        pump(tk_interpreter, lambda: failures, timeout=10)
+    finally:
+        sender.close()
+
+    assert isinstance(failures[0], notify.NotificationError)
 
 
 def test_not_offered_where_unsupported(tk_interpreter, monkeypatch) -> None:

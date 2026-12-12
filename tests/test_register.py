@@ -457,13 +457,27 @@ class TestRecentDecisions:
 
         assert [d.key for d in register.recent_decisions(decisions, limit=3)] == ["9", "8", "7"]
 
+    def test_a_key_listed_twice_is_reported_once(self) -> None:
+        decisions = register.parse_register(fixture("duplicate_key.xml"))
+
+        result = register.summarize(decisions, TODAY, Seen(ALL_KEYS - {SLOW_MAG}))
+
+        assert [n.decision.key for n in result.new_decisions] == [SLOW_MAG]
+
+    def test_a_key_listed_twice_is_listed_once(self) -> None:
+        decisions = [decision("a", date(2026, 12, 9)), decision("b"), decision("a", date(2026, 12, 9))]
+
+        assert [d.key for d in register.recent_decisions(decisions)] == ["b", "a"]
+        assert [d.key for d in register.recent_decisions(decisions, limit=1)] == ["b"]
+
     def test_switched_off_kinds_are_left_out(self) -> None:
         result = register.summarize(
             register.parse_register(fixture("register.xml")), TODAY, ignored_kinds=["Wycofanie z obrotu"]
         )
 
-        assert result.recent
-        assert all(any(kind != "Wycofanie z obrotu" for kind in d.kinds) for d in result.recent)
+        recent = register.recent_decisions(result.decisions, ["Wycofanie z obrotu"])
+        assert recent
+        assert all(any(kind != "Wycofanie z obrotu" for kind in d.kinds) for d in recent)
 
     def test_summarize_lists_recent_ones_even_when_nothing_is_new(self) -> None:
         decisions = register.parse_register(fixture("register.xml"))
@@ -471,4 +485,8 @@ class TestRecentDecisions:
         result = register.summarize(decisions, TODAY, Seen(ALL_KEYS))
 
         assert result.new_messages == 0
-        assert [d.key for d in result.recent][:3] == [SLOW_MAG, KROPLE_BAN, KROPLE_WITHDRAWAL]
+        assert [d.key for d in register.recent_decisions(result.decisions)][:3] == [
+            SLOW_MAG,
+            KROPLE_BAN,
+            KROPLE_WITHDRAWAL,
+        ]

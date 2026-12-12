@@ -20,13 +20,13 @@ Old pages: https://rdg.rejestrymedyczne.csioz.gov.pl/, https://archiwum.gif.gov.
 
 ![](gif_pharmacy.gif)
 
-The windows use the Sun Valley theme ([sv-ttk](https://github.com/rdbende/Sun-Valley-ttk-theme), the look of Windows 11), light or dark: by default the same as your system (Windows "app mode", the desktop's colour scheme on Linux), and a change of the system setting is followed while the program runs; you can also choose it in the settings.
+The windows use the Sun Valley theme ([sv-ttk](https://github.com/rdbende/Sun-Valley-ttk-theme), the look of Windows 11), light or dark: by default the same as your system (Windows "app mode"; on Linux the desktop's colour scheme as GNOME, KDE and other desktops give it through the desktop portal, or GNOME's settings), and a change of the system setting is followed while the program runs; you can also choose it in the settings.
 
 The main window lists the newest decisions of the register (the last 30 of the kinds you are notified about): date, kind of decision, product and number. The kind is coloured: withdrawal (Wycofanie z obrotu) and ban (Zakaz wprowadzania) red, suspension (Wstrzymanie w obrocie) orange, re-approval (Ponowne dopuszczenie do obrotu) green, suspension of advertising (Wstrzymanie reklam) grey. Decisions found since the program started are in bold. Select one and click "Download decision" ("Pobierz decyzję"), or double-click it, to download it; "Open register" ("Otwórz rejestr") opens the register page.
 
 **Tray icon and notifications.** The program puts its icon in the system tray (the notification area next to the clock). When new decisions are found:
-- it shows a desktop notification (a Windows toast, also kept in the Action Center; a notification of the desktop on Linux) with the decisions and the buttons "Download decision" ("Pobierz decyzję", when there is one decision) or "Show list" ("Pokaż listę", when there are more) and "Open register" ("Otwórz rejestr"); clicking the notification opens the "New messages in GIF" window described below,
-- the tray icon gets a red dot and the window title the number of new decisions, until you open the window or the list.
+- it shows a desktop notification (a Windows toast, also kept in the Action Center; a notification of the desktop on Linux) with the decisions and the buttons "Download decision" ("Pobierz decyzję", when there is one decision) or "Show list" ("Pokaż listę", when there are more) and "Open register" ("Otwórz rejestr"); clicking the notification opens the "New messages in GIF" window described below. If the notification cannot be shown (no notification service on Linux, notifications of the program switched off in the Windows settings), that window opens right away instead,
+- the tray icon gets a red dot and the window title the number of new decisions, until you open the window or the list (not when you are looking at the main window when they are found).
 
 Closing the main window with its close button only hides it in the tray: the program keeps checking. Click the tray icon to open it again; right-click it for a menu (show the window, check now, settings, exit). To quit, use "Exit" ("Zakończ") in that menu or in "Options". When the program starts with the system (see the settings), it starts in the tray without opening its window.
 

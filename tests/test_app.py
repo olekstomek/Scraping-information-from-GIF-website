@@ -899,6 +899,39 @@ class TestNotifications:
 
         assert app.new_decisions_window.window.state() == "normal"
 
+    def test_a_key_listed_twice_in_the_register_is_still_announced(self, make_app) -> None:
+        toasts = FakeToasts()
+        app = make_app(page="duplicate_key.xml", toasts=toasts.factory, last_seen=Seen(frozenset(ALL_BUT_SLOW_MAG)))
+        wait_for_check(app)
+
+        (toast,) = toasts.sent
+        assert toast.title == "Nowa decyzja GIF"
+        assert app.tree.get_children().count(SLOW_MAG) == 1
+
+    def test_hidden_list_starts_again_once_the_user_has_looked(self, make_app) -> None:
+        """The list kept hidden for the notification holds only what the user has not seen yet."""
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory, start_hidden=True)
+        wait_for_check(app)
+        assert len(app.new_decisions_window.entries) == 3
+
+        tray.on_open()  # the user looks at the main window instead
+
+        assert app.new_decisions_window is None
+        # A notification button of an older toast still opens something useful.
+        button(toasts.sent[0], "Pokaż listę")()
+        assert app.root.state() == "normal"
+
+    def test_a_list_window_the_user_opened_is_kept(self, make_app) -> None:
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory, start_hidden=True)
+        wait_for_check(app)
+
+        toasts.sent[0].on_clicked()
+        tray.on_open()
+
+        assert app.new_decisions_window.window.state() == "normal"
+
     def test_nothing_is_announced_when_nothing_is_new(self, make_app) -> None:
         toasts = FakeToasts()
         app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
@@ -923,6 +956,22 @@ class TestTray:
         assert tray.tooltip == "Check_GIF"
         assert app.root.title() == "Check_GIF"
         assert app.root.state() == "normal"
+
+    def test_no_dot_when_the_user_is_at_the_main_window(self, make_app, monkeypatch) -> None:
+        monkeypatch.setattr(CheckGifApp, "main_window_in_view", lambda self: True)
+        tray, toasts = FakeTray(), FakeToasts()
+        app = make_app(tray=tray.factory, toasts=toasts.factory)
+        wait_for_check(app)
+
+        assert len(toasts.sent) == 1
+        assert not tray.badge
+        assert app.root.title() == "Check_GIF"
+        assert "new" in app.tree.item(SLOW_MAG, "tags")  # still in bold in the list
+
+    def test_main_window_in_view_needs_a_shown_window(self, make_app) -> None:
+        app = make_app(tray=FakeTray().factory, start_hidden=True)
+
+        assert not app.main_window_in_view()
 
     def test_opening_the_list_from_the_notification_clears_the_dot(self, make_app) -> None:
         tray, toasts = FakeTray(), FakeToasts()
@@ -1066,6 +1115,16 @@ class TestRecentDecisionsList:
         wait_for_check(app)
 
         assert not app.tree.exists(ESOTKALENO)
+
+    def test_list_follows_a_change_of_the_kinds_without_a_new_check(self, make_app, dialogs) -> None:
+        app = make_app(settings=Settings(ignored_decision_kinds=("Wstrzymanie w obrocie",)))
+        wait_for_check(app)
+        assert not app.tree.exists(ESOTKALENO)
+
+        app.apply_settings(Settings(ignored_decision_kinds=("Wycofanie z obrotu",)))
+
+        assert app.tree.exists(ESOTKALENO)
+        assert not app.tree.exists(FLUCINAR)
 
     def test_column_headings_are_translated(self, make_app, dialogs) -> None:
         app = make_app()

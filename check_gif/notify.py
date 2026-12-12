@@ -36,6 +36,10 @@ POLL_MS = 100
 SUPPORTED_PLATFORMS = ("win32", "linux")
 
 
+class NotificationError(Exception):
+    """A desktop notification was not shown."""
+
+
 @dataclass(frozen=True, slots=True)
 class Toast:
     title: str
@@ -97,13 +101,24 @@ class Toasts:
 
         if self._notifier is None:
             self._notifier = self._factory()
+        # E.g. notifications of this app switched off in the Windows settings: the toast would be
+        # dropped without a word.
+        if not await self._notifier.has_authorisation():
+            raise NotificationError("desktop notifications are switched off for this app")
         buttons = [Button(title=label, on_pressed=self._in_tk(callback)) for label, callback in toast.buttons]
+        # desktop-notifier never raises when a notification cannot be shown (no notification
+        # service, no D-Bus session...): it only logs a warning. It calls on_dispatched, right
+        # inside send(), only when the system took the notification, so that is what tells.
+        dispatched: list[bool] = []
         await self._notifier.send(
             title=toast.title,
             message=toast.message,
             buttons=buttons,
             on_clicked=self._in_tk(toast.on_clicked) if toast.on_clicked else None,
+            on_dispatched=lambda: dispatched.append(True),
         )
+        if not dispatched:
+            raise NotificationError("the system did not take the notification (see the log above)")
 
     def _in_tk(self, callback: Callable[[], None]) -> Callable[[], None]:
         return lambda: self._calls.put(callback)
