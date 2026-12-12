@@ -1,4 +1,4 @@
-"""Where Check_GIF keeps its files.
+"""Where RDG Checker keeps its files.
 
 Everything goes to the per-user config directory (``platformdirs``), the same
 way most desktop apps do it, instead of next to the program, where Windows often
@@ -7,6 +7,10 @@ does not allow writing (e.g. ``C:\\Program Files``):
 * Windows: ``%APPDATA%\\Check_GIF``
 * Linux: ``~/.config/Check_GIF`` (``$XDG_CONFIG_HOME`` is respected)
 * macOS: ``~/Library/Application Support/Check_GIF``
+
+The directory keeps the program's old name, Check_GIF (until 2.4.0): renaming it would make an
+existing installation start from scratch (default settings, every decision in the register
+reported as new) and break going back to an older version. Nobody sees it except in the Help.
 
 ``CHECK_GIF_CONFIG_DIR`` overrides it, e.g. to keep a test run away from your real settings.
 """
@@ -19,7 +23,8 @@ from pathlib import Path
 
 from platformdirs import user_config_dir
 
-APP_NAME = "Check_GIF"
+# The name of the config directory, not the name shown to the user (check_gif.APP_NAME).
+CONFIG_DIR_NAME = "Check_GIF"
 SETTINGS_FILE = "settings.json"
 STATE_FILE = "last_seen.json"
 
@@ -31,7 +36,7 @@ def config_dir() -> Path:
     if override:
         return Path(override)
     # roaming=True: %APPDATA% (follows the user between machines), not %LOCALAPPDATA%.
-    return Path(user_config_dir(APP_NAME, appauthor=False, roaming=True))
+    return Path(user_config_dir(CONFIG_DIR_NAME, appauthor=False, roaming=True))
 
 
 def settings_path() -> Path:

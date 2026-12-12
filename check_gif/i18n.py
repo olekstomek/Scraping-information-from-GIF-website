@@ -55,12 +55,13 @@ CATALOGS: dict[str, dict[str, str]] = {
         "menu.help": "Help",
         "menu.help.guide": "How to use the program",
         "menu.report": "Report a problem…",
-        "menu.about": "About Check_GIF",
+        "menu.about": "About RDG Checker",
         # about window
-        "about.title": "About Check_GIF",
+        "about.title": "About RDG Checker",
+        "about.subtitle": "Register of Decisions of the Chief Pharmaceutical Inspectorate",
         "about.version": "Version {version}",
         "about.description": (
-            "Watches the register of decisions of GIF (Main Pharmaceutical Inspectorate, rdg.ezdrowie.gov.pl) "
+            "Watches the register of decisions of GIF (Chief Pharmaceutical Inspectorate, rdg.ezdrowie.gov.pl) "
             "and lets you know about new decisions on medicinal products."
         ),
         "about.features": (
@@ -76,12 +77,12 @@ CATALOGS: dict[str, dict[str, str]] = {
         "about.report": "Report a problem",
         "about.close": "Close",
         # help window
-        "help.title": "Help - how to use Check_GIF",
+        "help.title": "Help - how to use RDG Checker",
         "help.report": "Report a problem",
         "help.close": "Close",
         "help.intro.title": "What the program does",
         "help.intro.text": (
-            "Check_GIF watches the register of decisions of the Main Pharmaceutical Inspectorate (GIF) and tells "
+            "RDG Checker watches the register of decisions of the Chief Pharmaceutical Inspectorate (GIF) and tells "
             "you when a new decision appears: a withdrawal from the market, a suspension, a ban on placing on the "
             "market, a re-approval or a suspension of advertising. It works in the background, so there is no need "
             "to check the register page yourself."
@@ -146,7 +147,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         ),
         "help.autostart.title": "Start with the system",
         "help.autostart.text": (
-            'Tick "Start Check_GIF when I log in" in the settings and save: the program then starts in the tray '
+            'Tick "Start RDG Checker when I log in" in the settings and save: the program then starts in the tray '
             "when you log in (Windows: listed in Task Manager > Startup apps; Linux: ~/.config/autostart). After "
             "moving the program to another folder, tick it and save again."
         ),
@@ -158,7 +159,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "help.problems.title": "Problems and ideas",
         "help.problems.text": (
             "Something does not work, or you have an idea? Choose Help > Report a problem (or the button below): it "
-            "opens the project's issues page on GitHub. Please give the version from Help > About Check_GIF and "
+            "opens the project's issues page on GitHub. Please give the version from Help > About RDG Checker and "
             "describe what happened."
         ),
         "browser.failed.title": "No browser",
@@ -193,10 +194,10 @@ CATALOGS: dict[str, dict[str, str]] = {
         "list.download": "Download decision",
         "list.open_page": "Open register",
         # tray icon
-        "tray.tooltip": "Check_GIF",
-        "tray.tooltip.new.one": "Check_GIF: 1 new decision",
-        "tray.tooltip.new.few": "Check_GIF: {count} new decisions",
-        "tray.tooltip.new.many": "Check_GIF: {count} new decisions",
+        "tray.tooltip": "RDG Checker",
+        "tray.tooltip.new.one": "RDG Checker: 1 new decision",
+        "tray.tooltip.new.few": "RDG Checker: {count} new decisions",
+        "tray.tooltip.new.many": "RDG Checker: {count} new decisions",
         "tray.show": "Show window",
         "tray.check": "Check now",
         # desktop notifications
@@ -207,7 +208,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "toast.download": "Download decision",
         "toast.show_list": "Show list",
         "toast.open_register": "Open register",
-        "toast.hidden.title": "Check_GIF is still running",
+        "toast.hidden.title": "RDG Checker is still running",
         "toast.hidden": "The program keeps checking in the background. Click its icon in the tray to open the window.",
         # settings window
         "settings.title": "Settings",
@@ -222,7 +223,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "settings.yes": "Yes",
         "settings.no": "No",
         "settings.autostart": "Start with the system:",
-        "settings.autostart.box": "Start Check_GIF when I log in",
+        "settings.autostart.box": "Start RDG Checker when I log in",
         "settings.autostart.unsupported": "Not supported on this system",
         "settings.section.checking": "Checking",
         "settings.section.look": "Appearance and language",
@@ -284,7 +285,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "menu.report": "Zgłoś problem…",
         "menu.about": "O programie",
         # about window
-        "about.title": "O programie Check_GIF",
+        "about.title": "O programie RDG Checker",
+        "about.subtitle": "Rejestr Decyzji Głównego Inspektoratu Farmaceutycznego",
         "about.version": "Wersja {version}",
         "about.description": (
             "Obserwuje rejestr decyzji GIF (Głównego Inspektoratu Farmaceutycznego, rdg.ezdrowie.gov.pl) "
@@ -303,12 +305,12 @@ CATALOGS: dict[str, dict[str, str]] = {
         "about.report": "Zgłoś problem",
         "about.close": "Zamknij",
         # help window
-        "help.title": "Pomoc - jak korzystać z Check_GIF",
+        "help.title": "Pomoc - jak korzystać z programu RDG Checker",
         "help.report": "Zgłoś problem",
         "help.close": "Zamknij",
         "help.intro.title": "Do czego służy program",
         "help.intro.text": (
-            "Check_GIF obserwuje rejestr decyzji Głównego Inspektoratu Farmaceutycznego (GIF) i powiadamia, gdy "
+            "RDG Checker obserwuje rejestr decyzji Głównego Inspektoratu Farmaceutycznego (GIF) i powiadamia, gdy "
             "pojawi się nowa decyzja: wycofanie z obrotu, wstrzymanie w obrocie, zakaz wprowadzania do obrotu, "
             "ponowne dopuszczenie do obrotu albo wstrzymanie reklam. Działa w tle, więc nie trzeba samodzielnie "
             "zaglądać na stronę rejestru."
@@ -374,7 +376,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         ),
         "help.autostart.title": "Uruchamianie razem z systemem",
         "help.autostart.text": (
-            "Zaznacz w ustawieniach „Uruchom Check_GIF po zalogowaniu” i zapisz: program będzie wtedy startował "
+            "Zaznacz w ustawieniach „Uruchom RDG Checker po zalogowaniu” i zapisz: program będzie wtedy startował "
             "w zasobniku po zalogowaniu (Windows: widoczny w Menedżerze zadań > Aplikacje autostartu; Linux: "
             "~/.config/autostart). Po przeniesieniu programu do innego folderu zaznacz tę opcję i zapisz ponownie."
         ),
@@ -420,10 +422,10 @@ CATALOGS: dict[str, dict[str, str]] = {
         "list.download": "Pobierz decyzję",
         "list.open_page": "Otwórz rejestr",
         # tray icon
-        "tray.tooltip": "Check_GIF",
-        "tray.tooltip.new.one": "Check_GIF: 1 nowa decyzja",
-        "tray.tooltip.new.few": "Check_GIF: {count} nowe decyzje",
-        "tray.tooltip.new.many": "Check_GIF: {count} nowych decyzji",
+        "tray.tooltip": "RDG Checker",
+        "tray.tooltip.new.one": "RDG Checker: 1 nowa decyzja",
+        "tray.tooltip.new.few": "RDG Checker: {count} nowe decyzje",
+        "tray.tooltip.new.many": "RDG Checker: {count} nowych decyzji",
         "tray.show": "Pokaż okno",
         "tray.check": "Sprawdź teraz",
         # desktop notifications
@@ -434,7 +436,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "toast.download": "Pobierz decyzję",
         "toast.show_list": "Pokaż listę",
         "toast.open_register": "Otwórz rejestr",
-        "toast.hidden.title": "Check_GIF działa dalej",
+        "toast.hidden.title": "RDG Checker działa dalej",
         "toast.hidden": "Program sprawdza rejestr w tle. Kliknij jego ikonę w zasobniku, aby otworzyć okno.",
         # settings window
         "settings.title": "Ustawienia",
@@ -449,7 +451,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "settings.yes": "Tak",
         "settings.no": "Nie",
         "settings.autostart": "Uruchamiaj razem z systemem:",
-        "settings.autostart.box": "Uruchom Check_GIF po zalogowaniu",
+        "settings.autostart.box": "Uruchom RDG Checker po zalogowaniu",
         "settings.autostart.unsupported": "Nieobsługiwane w tym systemie",
         "settings.section.checking": "Sprawdzanie",
         "settings.section.look": "Wygląd i język",

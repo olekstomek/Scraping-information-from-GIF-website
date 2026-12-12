@@ -1,4 +1,4 @@
-"""The icon of Check_GIF in the system tray (the notification area), with a red dot for new decisions.
+"""The icon of RDG Checker in the system tray (the notification area), with a red dot for new decisions.
 
 Tk 9 has a tray icon of its own (``tk systray``): on Windows it is the notification area icon,
 on Linux an XEmbed tray icon (shown by XFCE, MATE, Cinnamon, KDE's xembed proxy...; GNOME shows it

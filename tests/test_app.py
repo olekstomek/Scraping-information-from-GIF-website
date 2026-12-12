@@ -776,7 +776,7 @@ class TestHelpMenu:
         window = app.help_window
         text = window.content()
 
-        assert window.window.title() == "Pomoc - jak korzystać z Check_GIF"
+        assert window.window.title() == "Pomoc - jak korzystać z programu RDG Checker"
         for heading in ("Skąd pochodzą dane", "Ikona w zasobniku", "Rodzaje decyzji", "Uruchamianie razem z systemem"):
             assert heading in text
         assert "https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml" in text
@@ -846,7 +846,8 @@ class TestHelpMenu:
         invoke_menu(app, "Pomoc", "O programie")
         window = app.about_window
 
-        assert window.window.title() == "O programie Check_GIF"
+        assert window.window.title() == "O programie RDG Checker"
+        assert window.subtitle_label.cget("text") == "Rejestr Decyzji Głównego Inspektoratu Farmaceutycznego"
         assert window.version_label.cget("text") == f"Wersja {check_gif.__version__}"
         assert "co 30 minut" in window.features_label.cget("text")
         assert window.environment_label.cget("text").startswith("Python ")
@@ -869,11 +870,14 @@ class TestHelpMenu:
         app.settings_window.language.set("en")
         app.settings_window.save()
 
-        assert submenu_labels(app, "Help") == ["How to use the program", "Report a problem…", "About Check_GIF"]
-        assert app.help_window.window.title() == "Help - how to use Check_GIF"
+        assert submenu_labels(app, "Help") == ["How to use the program", "Report a problem…", "About RDG Checker"]
+        assert app.help_window.window.title() == "Help - how to use RDG Checker"
         assert "Where the data comes from" in app.help_window.content()
         assert "every 30 minutes" in app.help_window.content()
-        assert app.about_window.window.title() == "About Check_GIF"
+        assert app.about_window.window.title() == "About RDG Checker"
+        assert app.about_window.subtitle_label.cget("text") == (
+            "Register of Decisions of the Chief Pharmaceutical Inspectorate"
+        )
         assert app.about_window.version_label.cget("text") == f"Version {check_gif.__version__}"
 
 
@@ -1098,13 +1102,13 @@ class TestTray:
         wait_for_check(app)
 
         assert tray.badge
-        assert tray.tooltip == "Check_GIF: 3 nowe decyzje"
-        assert app.root.title() == "Check_GIF (3)"
+        assert tray.tooltip == "RDG Checker: 3 nowe decyzje"
+        assert app.root.title() == "RDG Checker (3)"
         tray.on_open()
 
         assert not tray.badge
-        assert tray.tooltip == "Check_GIF"
-        assert app.root.title() == "Check_GIF"
+        assert tray.tooltip == "RDG Checker"
+        assert app.root.title() == "RDG Checker"
         assert app.root.state() == "normal"
 
     def test_no_dot_when_the_user_is_at_the_main_window(self, make_app, monkeypatch) -> None:
@@ -1115,7 +1119,7 @@ class TestTray:
 
         assert len(toasts.sent) == 1
         assert not tray.badge
-        assert app.root.title() == "Check_GIF"
+        assert app.root.title() == "RDG Checker"
         assert "new" in app.tree.item(SLOW_MAG, "tags")  # still in bold in the list
 
     def test_main_window_in_view_needs_a_shown_window(self, make_app) -> None:
@@ -1144,7 +1148,7 @@ class TestTray:
         assert app.root.state() == "withdrawn"
         assert "askokcancel" not in dialogs.kinds()
         # Told once that the program keeps running.
-        assert [t.title for t in toasts.sent] == ["Check_GIF działa dalej"]
+        assert [t.title for t in toasts.sent] == ["RDG Checker działa dalej"]
 
     def test_close_button_quits_when_the_icon_is_not_shown(self, make_app, dialogs, root) -> None:
         tray = FakeTray(shown=False)

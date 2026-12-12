@@ -60,7 +60,7 @@ class TestWindows:
         entry.enable()
 
         assert entry.is_enabled()
-        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"] == (1, r'"C:\Program Files\Check GIF\Check_GIF.exe"')
+        assert registry.keys[("HKCU", RUN_KEY)]["RDG Checker"] == (1, r'"C:\Program Files\Check GIF\Check_GIF.exe"')
 
     def test_disable_removes_only_our_value(self) -> None:
         registry = FakeWinreg()
@@ -81,7 +81,7 @@ class TestWindows:
         entry = WindowsAutostart(registry, COMMAND)
         entry.enable()
 
-        del registry.keys[("HKCU", RUN_KEY)]["Check_GIF"]  # e.g. regedit or another tool
+        del registry.keys[("HKCU", RUN_KEY)]["RDG Checker"]  # e.g. regedit or another tool
 
         assert not entry.is_enabled()
 
@@ -89,7 +89,7 @@ class TestWindows:
     def disable_in_task_manager(registry: FakeWinreg, first_byte: int = 0x03) -> None:
         """What Task Manager > Startup apps > Disable does: the Run value stays."""
         approved = registry.keys.setdefault(("HKCU", STARTUP_APPROVED_KEY), {})
-        approved["Check_GIF"] = (FakeWinreg.REG_BINARY, bytes([first_byte]) + bytes(11))
+        approved["RDG Checker"] = (FakeWinreg.REG_BINARY, bytes([first_byte]) + bytes(11))
 
     @pytest.mark.parametrize("first_byte", [0x03, 0x07])
     def test_entry_disabled_in_task_manager_shows_as_off(self, first_byte: int) -> None:
@@ -100,7 +100,7 @@ class TestWindows:
         self.disable_in_task_manager(registry, first_byte)
 
         assert not entry.is_enabled()
-        assert "Check_GIF" in registry.keys[("HKCU", RUN_KEY)]
+        assert "RDG Checker" in registry.keys[("HKCU", RUN_KEY)]
 
     @pytest.mark.parametrize("first_byte", [0x02, 0x06])
     def test_entry_enabled_in_task_manager_shows_as_on(self, first_byte: int) -> None:
@@ -121,7 +121,7 @@ class TestWindows:
         entry.enable()
 
         assert entry.is_enabled()
-        assert "Check_GIF" not in registry.keys[("HKCU", STARTUP_APPROVED_KEY)]
+        assert "RDG Checker" not in registry.keys[("HKCU", STARTUP_APPROVED_KEY)]
 
     def test_disable_clears_the_task_manager_switch_too(self) -> None:
         registry = FakeWinreg()
@@ -142,7 +142,7 @@ class TestWindows:
         entry.enable()
 
         assert entry.is_enabled()
-        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"][1] == r'"C:\Program Files\Check GIF\Check_GIF.exe"'
+        assert registry.keys[("HKCU", RUN_KEY)]["RDG Checker"][1] == r'"C:\Program Files\Check GIF\Check_GIF.exe"'
 
     def test_path_case_does_not_matter(self) -> None:
         registry = FakeWinreg()
@@ -164,8 +164,8 @@ class TestXdg:
 
         entry.enable()
 
-        content = (tmp_path / "autostart" / "check_gif.desktop").read_text(encoding="utf-8")
-        assert content.startswith("[Desktop Entry]\nType=Application\nName=Check_GIF\n")
+        content = (tmp_path / "autostart" / "rdg-checker.desktop").read_text(encoding="utf-8")
+        assert content.startswith("[Desktop Entry]\nType=Application\nName=RDG Checker\n")
         assert 'Exec=/usr/bin/python3 "/home/tomek/Check GIF/script.py"\n' in content
         assert entry.is_enabled()
 
@@ -247,7 +247,7 @@ def test_system_autostart_per_platform(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     linux = autostart.system_autostart()
     assert isinstance(linux, XdgAutostart)
-    assert linux.path == tmp_path / "autostart" / "check_gif.desktop"
+    assert linux.path == tmp_path / "autostart" / "rdg-checker.desktop"
 
     monkeypatch.setattr(sys, "platform", "darwin")
     assert autostart.system_autostart() is None
@@ -266,7 +266,7 @@ class TestMinimizedFlag:
         assert entry.is_enabled()
         entry.upgrade()
 
-        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"][1].endswith(" --minimized")
+        assert registry.keys[("HKCU", RUN_KEY)]["RDG Checker"][1].endswith(" --minimized")
         assert entry.is_enabled()
 
     def test_windows_upgrade_leaves_a_disabled_or_missing_entry_alone(self) -> None:
@@ -277,10 +277,10 @@ class TestMinimizedFlag:
 
         WindowsAutostart(registry, COMMAND).enable()
         with registry.CreateKey("HKCU", STARTUP_APPROVED_KEY) as key:
-            registry.SetValueEx(key, "Check_GIF", 0, registry.REG_BINARY, b"\x03" + bytes(11))
+            registry.SetValueEx(key, "RDG Checker", 0, registry.REG_BINARY, b"\x03" + bytes(11))
         entry.upgrade()
 
-        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"][1] == WindowsAutostart(registry, COMMAND).command
+        assert registry.keys[("HKCU", RUN_KEY)]["RDG Checker"][1] == WindowsAutostart(registry, COMMAND).command
         assert not entry.is_enabled()
 
     def test_xdg_entry_without_the_flag_counts_as_on_and_is_upgraded(self, tmp_path: Path) -> None:
@@ -294,7 +294,7 @@ class TestMinimizedFlag:
 
     def test_xdg_upgrade_leaves_a_switched_off_entry_alone(self, tmp_path: Path) -> None:
         XdgAutostart(tmp_path, COMMAND).enable()
-        path = tmp_path / "check_gif.desktop"
+        path = tmp_path / "rdg-checker.desktop"
         path.write_text(path.read_text(encoding="utf-8") + "Hidden=true\n", encoding="utf-8")
         before = path.read_text(encoding="utf-8")
 
@@ -310,3 +310,107 @@ class TestMinimizedFlag:
 
         assert entry.command == [*autostart.launch_command(), "--minimized"]
         assert entry.legacy_commands == (autostart.launch_command(),)
+
+
+class TestRenamedFromCheckGif:
+    """Entries written before 2.4.0 under the old name Check_GIF."""
+
+    NEW = [*COMMAND, autostart.MINIMIZED_FLAG]
+
+    @staticmethod
+    def old_windows_entry(registry: FakeWinreg, command: list[str] = COMMAND) -> None:
+        with registry.CreateKey("HKCU", RUN_KEY) as key:
+            registry.SetValueEx(key, "Check_GIF", 0, registry.REG_SZ, WindowsAutostart(registry, command).command)
+
+    @staticmethod
+    def old_xdg_entry(directory: Path, command: list[str] = COMMAND, extra: str = "") -> Path:
+        path = directory / "check_gif.desktop"
+        path.write_text(
+            f"[Desktop Entry]\nType=Application\nName=Check_GIF\nExec={desktop_exec(command)}\n{extra}",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_windows_old_entry_counts_as_on_and_is_moved_to_the_new_name(self) -> None:
+        registry = FakeWinreg()
+        registry.keys[("HKCU", RUN_KEY)] = {"OneDrive": (1, "onedrive.exe")}
+        self.old_windows_entry(registry)
+        entry = WindowsAutostart(registry, self.NEW, (COMMAND,))
+
+        assert entry.is_enabled()
+        entry.upgrade()
+
+        assert registry.keys[("HKCU", RUN_KEY)] == {
+            "OneDrive": (1, "onedrive.exe"),
+            "RDG Checker": (registry.REG_SZ, entry.command),
+        }
+        assert entry.is_enabled()
+
+    def test_windows_old_entry_switched_off_in_task_manager_is_left_alone(self) -> None:
+        registry = FakeWinreg()
+        self.old_windows_entry(registry)
+        with registry.CreateKey("HKCU", STARTUP_APPROVED_KEY) as key:
+            registry.SetValueEx(key, "Check_GIF", 0, registry.REG_BINARY, b"\x03" + bytes(11))
+        entry = WindowsAutostart(registry, self.NEW, (COMMAND,))
+
+        assert not entry.is_enabled()
+        entry.upgrade()
+
+        assert set(registry.keys[("HKCU", RUN_KEY)]) == {"Check_GIF"}
+        assert not entry.is_enabled()
+
+    @pytest.mark.parametrize("old_command", [COMMAND, [r"C:\Old place\Check_GIF.exe"]])
+    def test_windows_enable_and_disable_remove_the_old_entry(self, old_command: list[str]) -> None:
+        """Otherwise the program would start twice (or an old copy would start too)."""
+        registry = FakeWinreg()
+        self.old_windows_entry(registry, old_command)
+        with registry.CreateKey("HKCU", STARTUP_APPROVED_KEY) as key:
+            registry.SetValueEx(key, "Check_GIF", 0, registry.REG_BINARY, b"\x03" + bytes(11))
+        entry = WindowsAutostart(registry, self.NEW, (COMMAND,))
+
+        entry.enable()
+        assert set(registry.keys[("HKCU", RUN_KEY)]) == {"RDG Checker"}
+        assert registry.keys[("HKCU", STARTUP_APPROVED_KEY)] == {}
+        assert entry.is_enabled()
+
+        self.old_windows_entry(registry, old_command)
+        entry.disable()
+        assert registry.keys[("HKCU", RUN_KEY)] == {}
+        assert not entry.is_enabled()
+
+    def test_xdg_old_entry_counts_as_on_and_is_moved_to_the_new_file(self, tmp_path: Path) -> None:
+        old = self.old_xdg_entry(tmp_path)
+        entry = XdgAutostart(tmp_path, self.NEW, (COMMAND,))
+
+        assert entry.is_enabled()
+        entry.upgrade()
+
+        assert not old.exists()
+        content = (tmp_path / "rdg-checker.desktop").read_text(encoding="utf-8")
+        assert "Name=RDG Checker\n" in content
+        assert f"Exec={desktop_exec(self.NEW)}\n" in content
+        assert entry.is_enabled()
+
+    def test_xdg_switched_off_old_entry_is_left_alone(self, tmp_path: Path) -> None:
+        old = self.old_xdg_entry(tmp_path, extra="Hidden=true\n")
+        before = old.read_text(encoding="utf-8")
+        entry = XdgAutostart(tmp_path, self.NEW, (COMMAND,))
+
+        assert not entry.is_enabled()
+        entry.upgrade()
+
+        assert old.read_text(encoding="utf-8") == before
+        assert not (tmp_path / "rdg-checker.desktop").exists()
+
+    def test_xdg_enable_and_disable_remove_the_old_file(self, tmp_path: Path) -> None:
+        old = self.old_xdg_entry(tmp_path, ["/old/place/check-gif"])
+        entry = XdgAutostart(tmp_path, self.NEW, (COMMAND,))
+
+        entry.enable()
+        assert not old.exists()
+        assert entry.is_enabled()
+
+        self.old_xdg_entry(tmp_path)
+        entry.disable()
+        assert sorted(p.name for p in tmp_path.iterdir()) == []
+        assert not entry.is_enabled()
