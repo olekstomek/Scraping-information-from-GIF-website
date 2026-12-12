@@ -55,6 +55,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "menu.help": "Help",
         "menu.help.guide": "How to use the program",
         "menu.report": "Report a problem…",
+        "menu.updates": "Check for updates…",
         "menu.about": "About RDG Checker",
         # about window
         "about.title": "About RDG Checker",
@@ -69,7 +70,8 @@ CATALOGS: dict[str, dict[str, str]] = {
             "• colour-coded list of the newest decisions, download with one click\n"
             "• desktop notifications and a tray icon\n"
             "• choice of the kinds of decision to be notified about\n"
-            "• light / dark theme, Polish and English, start with the system"
+            "• light / dark theme, Polish and English, start with the system\n"
+            "• tells you about new versions of the program"
         ),
         "about.environment": "Python {python} · Tk {tk} · {system}",
         "about.license": "MIT License · © 2019 olekstomek",
@@ -151,9 +153,17 @@ CATALOGS: dict[str, dict[str, str]] = {
             "when you log in (Windows: listed in Task Manager > Startup apps; Linux: ~/.config/autostart). After "
             "moving the program to another folder, tick it and save again."
         ),
+        "help.updates.title": "New versions",
+        "help.updates.text": (
+            "At start and then once a day the program asks GitHub whether a newer version of RDG Checker has been "
+            "released (only the version is compared, nothing about you is sent). A new version is announced once, "
+            "with a button that opens its release page; nothing is installed automatically. Help > Check for "
+            "updates asks right away. The check can be switched off in the settings."
+        ),
         "help.files.title": "Where the settings are kept",
         "help.files.text": (
-            "The settings (settings.json) and the list of decisions already reported (last_seen.json) are kept "
+            "The settings (settings.json), the list of decisions already reported (last_seen.json) and the newest "
+            "version you have been told about (updates.json) are kept "
             "in:\n{config_dir}"
         ),
         "help.problems.title": "Problems and ideas",
@@ -210,6 +220,23 @@ CATALOGS: dict[str, dict[str, str]] = {
         "toast.open_register": "Open register",
         "toast.hidden.title": "RDG Checker is still running",
         "toast.hidden": "The program keeps checking in the background. Click its icon in the tray to open the window.",
+        "toast.update.title": "RDG Checker {latest} is available",
+        "toast.update": "You have version {current}. Download the new one from its release page.",
+        "toast.update.open": "Open release page",
+        # update check
+        "updates.title": "Updates",
+        "updates.available": (
+            "A new version of RDG Checker is available: {latest} (you have {current}).\n\n"
+            "Open its release page to download it?"
+        ),
+        "updates.up_to_date": "You have the newest version of RDG Checker ({current}).",
+        "updates.no_releases": "No version of RDG Checker has been released on GitHub yet. You have {current}.",
+        "updates.failed": "Cannot check for updates:\n{error}",
+        "updates.error.download": "GitHub cannot be reached. Check the internet connection.",
+        "updates.error.status": "GitHub answered with an error (HTTP {status}).",
+        "updates.error.unexpected": "Unexpected error ({error}).",
+        "updates.error.rate_limit": "GitHub limits the number of checks from this network; try again in an hour.",
+        "updates.error.invalid": "GitHub sent an unexpected answer.",
         # settings window
         "settings.title": "Settings",
         "settings.automatic": "Automatic checking:",
@@ -225,6 +252,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "settings.autostart": "Start with the system:",
         "settings.autostart.box": "Start RDG Checker when I log in",
         "settings.autostart.unsupported": "Not supported on this system",
+        "settings.updates": "Updates:",
+        "settings.updates.box": "Tell me about new versions of RDG Checker",
         "settings.section.checking": "Checking",
         "settings.section.look": "Appearance and language",
         "settings.section.program": "Program",
@@ -283,6 +312,7 @@ CATALOGS: dict[str, dict[str, str]] = {
         "menu.help": "Pomoc",
         "menu.help.guide": "Jak korzystać z programu",
         "menu.report": "Zgłoś problem…",
+        "menu.updates": "Sprawdź aktualizacje…",
         "menu.about": "O programie",
         # about window
         "about.title": "O programie RDG Checker",
@@ -297,7 +327,8 @@ CATALOGS: dict[str, dict[str, str]] = {
             "• kolorowa lista najnowszych decyzji, pobieranie jednym kliknięciem\n"
             "• powiadomienia systemowe i ikona w zasobniku\n"
             "• wybór rodzajów decyzji, o których program powiadamia\n"
-            "• jasny / ciemny motyw, język polski i angielski, start razem z systemem"
+            "• jasny / ciemny motyw, język polski i angielski, start razem z systemem\n"
+            "• informuje o nowych wersjach programu"
         ),
         "about.environment": "Python {python} · Tk {tk} · {system}",
         "about.license": "Licencja MIT · © 2019 olekstomek",
@@ -380,9 +411,17 @@ CATALOGS: dict[str, dict[str, str]] = {
             "w zasobniku po zalogowaniu (Windows: widoczny w Menedżerze zadań > Aplikacje autostartu; Linux: "
             "~/.config/autostart). Po przeniesieniu programu do innego folderu zaznacz tę opcję i zapisz ponownie."
         ),
+        "help.updates.title": "Nowe wersje",
+        "help.updates.text": (
+            "Przy starcie, a potem raz na dobę program pyta GitHub, czy wydano nowszą wersję RDG Checker (porównuje "
+            "tylko numer wersji, nic o Tobie nie jest wysyłane). O nowej wersji informuje raz, z przyciskiem, który "
+            "otwiera stronę wydania; nic nie instaluje się samo. Pomoc > Sprawdź aktualizacje pyta od razu. "
+            "Sprawdzanie można wyłączyć w ustawieniach."
+        ),
         "help.files.title": "Gdzie są zapisywane ustawienia",
         "help.files.text": (
-            "Ustawienia (settings.json) i lista już zgłoszonych decyzji (last_seen.json) są zapisane w katalogu:"
+            "Ustawienia (settings.json), lista już zgłoszonych decyzji (last_seen.json) i ostatnia wersja, o której "
+            "program informował (updates.json), są zapisane w katalogu:"
             "\n{config_dir}"
         ),
         "help.problems.title": "Problemy i pomysły",
@@ -438,6 +477,23 @@ CATALOGS: dict[str, dict[str, str]] = {
         "toast.open_register": "Otwórz rejestr",
         "toast.hidden.title": "RDG Checker działa dalej",
         "toast.hidden": "Program sprawdza rejestr w tle. Kliknij jego ikonę w zasobniku, aby otworzyć okno.",
+        "toast.update.title": "Dostępny RDG Checker {latest}",
+        "toast.update": "Masz wersję {current}. Nową pobierzesz ze strony wydania.",
+        "toast.update.open": "Otwórz stronę wydania",
+        # sprawdzanie aktualizacji
+        "updates.title": "Aktualizacje",
+        "updates.available": (
+            "Dostępna jest nowa wersja RDG Checker: {latest} (masz {current}).\n\n"
+            "Otworzyć stronę wydania, aby ją pobrać?"
+        ),
+        "updates.up_to_date": "Masz najnowszą wersję RDG Checker ({current}).",
+        "updates.no_releases": "Na GitHubie nie wydano jeszcze żadnej wersji RDG Checker. Masz wersję {current}.",
+        "updates.failed": "Nie można sprawdzić aktualizacji:\n{error}",
+        "updates.error.download": "Brak połączenia z GitHubem. Sprawdź połączenie z internetem.",
+        "updates.error.status": "GitHub zwrócił błąd (HTTP {status}).",
+        "updates.error.unexpected": "Nieoczekiwany błąd ({error}).",
+        "updates.error.rate_limit": "GitHub ogranicza liczbę zapytań z tej sieci; spróbuj ponownie za godzinę.",
+        "updates.error.invalid": "GitHub zwrócił nieoczekiwaną odpowiedź.",
         # settings window
         "settings.title": "Ustawienia",
         "settings.automatic": "Automatyczne sprawdzanie:",
@@ -453,6 +509,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         "settings.autostart": "Uruchamiaj razem z systemem:",
         "settings.autostart.box": "Uruchom RDG Checker po zalogowaniu",
         "settings.autostart.unsupported": "Nieobsługiwane w tym systemie",
+        "settings.updates": "Aktualizacje:",
+        "settings.updates.box": "Informuj o nowych wersjach RDG Checker",
         "settings.section.checking": "Sprawdzanie",
         "settings.section.look": "Wygląd i język",
         "settings.section.program": "Program",
