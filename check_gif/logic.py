@@ -121,3 +121,27 @@ def download_url(decision: Decision) -> str | None:
     if parts.username is not None or parts.password is not None or port not in (None, 443):
         return None
     return link
+
+
+# How many decisions a desktop notification names; the rest are counted ("… and 2 more").
+TOAST_LISTED = 3
+
+
+def toast_text(result: CheckResult) -> tuple[str, str]:
+    """Title and text of the desktop notification about ``result.new_decisions``::
+
+    3 nowe decyzje GIF
+    • Slow-Mag B6 535 mg + 5 mg, Tabletki dojelitowe (Wycofanie z obrotu, Zakaz wprowadzania)
+    • ...
+    """
+    new = result.new_decisions
+    title = tr_plural("toast.title", len(new))
+    lines = []
+    for new_decision in new[:TOAST_LISTED]:
+        decision = new_decision.decision
+        name = _shorten(decision.title or tr("decisions.no_product_name"))
+        kinds = ", ".join(decision.kinds)
+        lines.append(f"• {name} ({kinds})" if kinds else f"• {name}")
+    if len(new) > TOAST_LISTED:
+        lines.append(tr("toast.more", count=len(new) - TOAST_LISTED))
+    return title, "\n".join(lines)

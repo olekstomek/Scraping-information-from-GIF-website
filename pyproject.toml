@@ -12,9 +12,12 @@ requires-python = ">=3.14"
 # Compatible ranges here, so "pip install ." works next to other packages;
 # requirements.txt pins the exact, tested versions (tests/test_dependencies.py keeps them in sync).
 dependencies = [
+    "darkdetect>=0.8.0,<0.9",
+    "desktop-notifier>=6.3.0,<7",
     "lxml>=6.2.1,<7",
     "platformdirs>=4.14.10,<5",
     "requests>=2.34.2,<3",
+    "sv-ttk>=2.6.1,<3",
 ]
 
 [project.optional-dependencies]

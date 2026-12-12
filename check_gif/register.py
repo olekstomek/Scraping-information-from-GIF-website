@@ -219,6 +219,10 @@ class CheckResult:
     today: date | None = field(default=None, compare=False)
     # Send these with the next request (see Validators).
     validators: Validators | None = field(default=None, compare=False)
+    # Every decision of the register, in the order of the file, for the list in the main window
+    # (see recent_decisions; the app filters it again when the wanted kinds change). None when the
+    # register was not downloaded (HTTP 304): the last list still holds.
+    decisions: tuple[Decision, ...] | None = field(default=None, compare=False, repr=False)
 
     @property
     def new_messages(self) -> int:
@@ -412,6 +416,8 @@ def summarize(
         per_day.setdefault(decision.issued, []).append(decision)
 
     new = []
+    # A key listed twice (never seen in the real file) is one decision, reported once.
+    reported: set[str] = set()
     for day, of_day in per_day.items():
         wanted = [is_wanted(decision, ignored_kinds) for decision in of_day]
         number = 0
@@ -427,14 +433,39 @@ def summarize(
                 is_new = day > seen.latest_date or (day == seen.latest_date and position > seen.count)
             else:
                 is_new = day == today
-            if is_new:
+            if is_new and decision.key not in reported:
+                reported.add(decision.key)
                 new.append(NewDecision(decision, number, sum(wanted)))
     new.sort(key=lambda n: (n.decision.issued, n.number), reverse=True)
     return CheckResult(
         new_decisions=tuple(new),
         seen=Seen(known | current),
         today=today,
+        decisions=tuple(decisions),
     )
+
+
+# How many decisions the main window lists (about two months of the register).
+RECENT_LIMIT = 30
+
+
+def recent_decisions(
+    decisions: Iterable[Decision], ignored_kinds: Iterable[str] = (), limit: int = RECENT_LIMIT
+) -> tuple[Decision, ...]:
+    """The ``limit`` newest decisions of the kinds the user wants, newest first.
+
+    By date; on the same day the one later in the file (published later) comes first, as in
+    the "new decisions" window. A key listed twice (never seen in the real file) is listed once,
+    the later entry: the main window's list uses the keys as row ids, which must be unique."""
+    ignored_kinds = tuple(ignored_kinds)
+    wanted = [(d.issued, index, d) for index, d in enumerate(decisions) if is_wanted(d, ignored_kinds)]
+    wanted.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    unique: dict[str, Decision] = {}
+    for _, _, d in wanted:
+        unique.setdefault(d.key, d)
+        if len(unique) == limit:
+            break
+    return tuple(unique.values())
 
 
 def check_for_new_messages(
@@ -456,5 +487,10 @@ def check_for_new_messages(
         return CheckResult((), seen, checked_at=checked_at, today=today, validators=download.validators)
     result = summarize(parse_register(download.content), today, seen, ignored_kinds)
     return CheckResult(
-        result.new_decisions, result.seen, checked_at=checked_at, today=today, validators=download.validators
+        result.new_decisions,
+        result.seen,
+        checked_at=checked_at,
+        today=today,
+        validators=download.validators,
+        decisions=result.decisions,
     )

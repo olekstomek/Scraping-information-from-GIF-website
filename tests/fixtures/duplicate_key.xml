@@ -1,0 +1,178 @@
+<Decyzje xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <!-- Based on the real export (https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml, 10 December 2026),
+       trimmed to a few entries showing its quirks; some values are made up. The Slow-Mag entry is listed twice here
+       (duplicate_key.xml only: a key the real file has never repeated). Dates of the recent entries are
+       {{TODAY}} / {{YESTERDAY}} placeholders. -->
+  <Decyzja>
+    <DataDecyzji>2019-01-04</DataDecyzji>
+    <NumerDecyzji>1/WC/2019</NumerDecyzji>
+    <NumerSprawy>
+    </NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Wycofanie z obrotu</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>FLUCINAR N</NazwaProduktuLeczniczego>
+        <Moc>(0,35 mg + 5 mg)/g</Moc>
+        <Postac>Maść, tuba 15 g</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>Valeant Pharma Poland Sp. z o.o.</NazwaPodmiotuOdpowiedzialnego>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/E28E709B-7DFD-444E-99B2-3FAB8F852773</LinkDoPobraniaDecyzji>
+  </Decyzja>
+  <Decyzja>
+    <DataDecyzji>{{YESTERDAY}}</DataDecyzji>
+    <NumerDecyzji>25/WS/2026</NumerDecyzji>
+    <NumerSprawy>NNJ.5452.31.2026</NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Wstrzymanie w obrocie</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Esotkaleno</NazwaProduktuLeczniczego>
+        <Moc>5 mg</Moc>
+        <Postac>Tabletki</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>STADA Arzneimittel AG</NazwaPodmiotuOdpowiedzialnego>
+        <Opakowanie>
+          <GTIN>05909991529345</GTIN>
+          <WielkoscOpakowania>100 tabl.</WielkoscOpakowania>
+          <Seria>
+            <NumerSerii />
+            <DataWaznosci>1900-01-01T00:00:00</DataWaznosci>
+          </Seria>
+        </Opakowanie>
+        <Opakowanie>
+          <GTIN>05909991529338</GTIN>
+          <WielkoscOpakowania>20 tabl.</WielkoscOpakowania>
+        </Opakowanie>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/225AF38D-E16B-48A6-85E0-EAA68E2E22CC</LinkDoPobraniaDecyzji>
+  </Decyzja>
+  <!-- One decision published as two entries with the same number (as 70/WC/ZW/2026 in the real file). -->
+  <Decyzja>
+    <DataDecyzji>{{TODAY}}</DataDecyzji>
+    <NumerDecyzji>70/WC/ZW/2026</NumerDecyzji>
+    <NumerSprawy>NNJ.5453.79.2026</NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Wycofanie z obrotu</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Krople żołądkowe z papaweryną (Fortestomachicae)</NazwaProduktuLeczniczego>
+        <Moc>(0,5 mg + 2 mg)/ml</Moc>
+        <Postac>Krople doustne</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>Przedsiębiorstwo Testowe Sp. z o.o.</NazwaPodmiotuOdpowiedzialnego>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/0476A61D-C72D-4875-89A6-543C51A82B34</LinkDoPobraniaDecyzji>
+  </Decyzja>
+  <Decyzja>
+    <DataDecyzji>{{TODAY}}</DataDecyzji>
+    <NumerDecyzji>70/WC/ZW/2026</NumerDecyzji>
+    <NumerSprawy>NNJ.5453.79.2026</NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Zakaz wprowadzania</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Krople żołądkowe z papaweryną (Fortestomachicae)</NazwaProduktuLeczniczego>
+        <Moc>(0,5 mg + 2 mg)/ml</Moc>
+        <Postac>Krople doustne</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>Przedsiębiorstwo Testowe Sp. z o.o.</NazwaPodmiotuOdpowiedzialnego>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/FA1E89D8-5FFD-4CD4-BA5E-246EAEDDDF65</LinkDoPobraniaDecyzji>
+  </Decyzja>
+  <!-- One entry with two reasons for the same product. -->
+  <Decyzja>
+    <DataDecyzji>{{TODAY}}</DataDecyzji>
+    <NumerDecyzji>71/WC/ZW/2026</NumerDecyzji>
+    <NumerSprawy>NNJ.5453.80.2026.ES.3</NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Wycofanie z obrotu</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Slow-Mag B6</NazwaProduktuLeczniczego>
+        <Moc>535 mg + 5 mg</Moc>
+        <Postac>Tabletki dojelitowe</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>ETHIFARM Sp. z o.o. Spółka Komandytowa</NazwaPodmiotuOdpowiedzialnego>
+        <Opakowanie>
+          <GTIN>05903240495450</GTIN>
+          <WielkoscOpakowania>50 tabl.</WielkoscOpakowania>
+          <Seria>
+            <NumerSerii>2602SB07</NumerSerii>
+            <DataWaznosci>2029-01-31T00:00:00</DataWaznosci>
+          </Seria>
+        </Opakowanie>
+      </Produkt>
+    </Przyczyna>
+    <Przyczyna>
+      <PrzyczynaNazwa>Zakaz wprowadzania</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Slow-Mag B6</NazwaProduktuLeczniczego>
+        <Moc>535 mg + 5 mg</Moc>
+        <Postac>Tabletki dojelitowe</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>ETHIFARM Sp. z o.o. Spółka Komandytowa</NazwaPodmiotuOdpowiedzialnego>
+        <Opakowanie>
+          <GTIN>05903240495450</GTIN>
+          <WielkoscOpakowania>50 tabl.</WielkoscOpakowania>
+          <Seria>
+            <NumerSerii>2602SB07</NumerSerii>
+            <DataWaznosci>2029-01-31T00:00:00</DataWaznosci>
+          </Seria>
+        </Opakowanie>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/EF4BFBD7-B5CD-45AD-871C-54B7291A83CA</LinkDoPobraniaDecyzji>
+  </Decyzja>
+  <!-- Added later with an earlier date: the real file is not strictly in date order. -->
+  <Decyzja>
+    <DataDecyzji>2019-02-11</DataDecyzji>
+    <NumerDecyzji>Decyzja</NumerDecyzji>
+    <NumerSprawy>
+    </NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Zakaz wprowadzania</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>PRODUKT TESTOWY</NazwaProduktuLeczniczego>
+        <Moc>10 mg</Moc>
+        <Postac>Tabletki</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>Podmiot Testowy S.A.</NazwaPodmiotuOdpowiedzialnego>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/11111111-2222-3333-4444-555555555555</LinkDoPobraniaDecyzji>
+  </Decyzja>
+  <Decyzja>
+    <DataDecyzji>{{TODAY}}</DataDecyzji>
+    <NumerDecyzji>71/WC/ZW/2026</NumerDecyzji>
+    <NumerSprawy>NNJ.5453.80.2026.ES.3</NumerSprawy>
+    <Przyczyna>
+      <PrzyczynaNazwa>Wycofanie z obrotu</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Slow-Mag B6</NazwaProduktuLeczniczego>
+        <Moc>535 mg + 5 mg</Moc>
+        <Postac>Tabletki dojelitowe</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>ETHIFARM Sp. z o.o. Spółka Komandytowa</NazwaPodmiotuOdpowiedzialnego>
+        <Opakowanie>
+          <GTIN>05903240495450</GTIN>
+          <WielkoscOpakowania>50 tabl.</WielkoscOpakowania>
+          <Seria>
+            <NumerSerii>2602SB07</NumerSerii>
+            <DataWaznosci>2029-01-31T00:00:00</DataWaznosci>
+          </Seria>
+        </Opakowanie>
+      </Produkt>
+    </Przyczyna>
+    <Przyczyna>
+      <PrzyczynaNazwa>Zakaz wprowadzania</PrzyczynaNazwa>
+      <Produkt>
+        <NazwaProduktuLeczniczego>Slow-Mag B6</NazwaProduktuLeczniczego>
+        <Moc>535 mg + 5 mg</Moc>
+        <Postac>Tabletki dojelitowe</Postac>
+        <NazwaPodmiotuOdpowiedzialnego>ETHIFARM Sp. z o.o. Spółka Komandytowa</NazwaPodmiotuOdpowiedzialnego>
+        <Opakowanie>
+          <GTIN>05903240495450</GTIN>
+          <WielkoscOpakowania>50 tabl.</WielkoscOpakowania>
+          <Seria>
+            <NumerSerii>2602SB07</NumerSerii>
+            <DataWaznosci>2029-01-31T00:00:00</DataWaznosci>
+          </Seria>
+        </Opakowanie>
+      </Produkt>
+    </Przyczyna>
+    <LinkDoPobraniaDecyzji>https://rdg.ezdrowie.gov.pl/pobierz-decyzje/EF4BFBD7-B5CD-45AD-871C-54B7291A83CA</LinkDoPobraniaDecyzji>
+  </Decyzja>
+</Decyzje>

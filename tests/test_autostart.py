@@ -251,3 +251,62 @@ def test_system_autostart_per_platform(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(sys, "platform", "darwin")
     assert autostart.system_autostart() is None
+
+
+class TestMinimizedFlag:
+    """The entry starts the program in the tray; entries of older versions still count as on."""
+
+    NEW = [*COMMAND, autostart.MINIMIZED_FLAG]
+
+    def test_windows_entry_without_the_flag_counts_as_on_and_is_upgraded(self) -> None:
+        registry = FakeWinreg()
+        WindowsAutostart(registry, COMMAND).enable()
+        entry = WindowsAutostart(registry, self.NEW, (COMMAND,))
+
+        assert entry.is_enabled()
+        entry.upgrade()
+
+        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"][1].endswith(" --minimized")
+        assert entry.is_enabled()
+
+    def test_windows_upgrade_leaves_a_disabled_or_missing_entry_alone(self) -> None:
+        registry = FakeWinreg()
+        entry = WindowsAutostart(registry, self.NEW, (COMMAND,))
+        entry.upgrade()
+        assert ("HKCU", RUN_KEY) not in registry.keys
+
+        WindowsAutostart(registry, COMMAND).enable()
+        with registry.CreateKey("HKCU", STARTUP_APPROVED_KEY) as key:
+            registry.SetValueEx(key, "Check_GIF", 0, registry.REG_BINARY, b"\x03" + bytes(11))
+        entry.upgrade()
+
+        assert registry.keys[("HKCU", RUN_KEY)]["Check_GIF"][1] == WindowsAutostart(registry, COMMAND).command
+        assert not entry.is_enabled()
+
+    def test_xdg_entry_without_the_flag_counts_as_on_and_is_upgraded(self, tmp_path: Path) -> None:
+        XdgAutostart(tmp_path, COMMAND).enable()
+        entry = XdgAutostart(tmp_path, self.NEW, (COMMAND,))
+
+        assert entry.is_enabled()
+        entry.upgrade()
+
+        assert f"Exec={desktop_exec(self.NEW)}\n" in entry.path.read_text(encoding="utf-8")
+
+    def test_xdg_upgrade_leaves_a_switched_off_entry_alone(self, tmp_path: Path) -> None:
+        XdgAutostart(tmp_path, COMMAND).enable()
+        path = tmp_path / "check_gif.desktop"
+        path.write_text(path.read_text(encoding="utf-8") + "Hidden=true\n", encoding="utf-8")
+        before = path.read_text(encoding="utf-8")
+
+        XdgAutostart(tmp_path, self.NEW, (COMMAND,)).upgrade()
+
+        assert path.read_text(encoding="utf-8") == before
+
+    def test_system_autostart_starts_minimized(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        monkeypatch.setattr(sys, "platform", "linux")
+
+        entry = autostart.system_autostart()
+
+        assert entry.command == [*autostart.launch_command(), "--minimized"]
+        assert entry.legacy_commands == (autostart.launch_command(),)
