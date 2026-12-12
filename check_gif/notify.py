@@ -28,9 +28,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from check_gif import APP_NAME
+
 log = logging.getLogger(__name__)
 
-APP_NAME = "Check_GIF"
 POLL_MS = 100
 # Platforms where desktop-notifier can run off the main thread.
 SUPPORTED_PLATFORMS = ("win32", "linux")

@@ -154,4 +154,4 @@ def test_real_desktop_notifier_object_is_built_with_the_app_name(tk_interpreter,
     finally:
         sender.close()
 
-    assert notifier.app_name == "Check_GIF"
+    assert notifier.app_name == "RDG Checker"

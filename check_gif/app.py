@@ -1,4 +1,4 @@
-"""Tkinter user interface of Check_GIF.
+"""Tkinter user interface of RDG Checker.
 
 The main window lists the newest decisions of the register, coloured by their kind, with the ones
 found since the program started in bold. New decisions are announced by a desktop notification
@@ -24,7 +24,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
-from check_gif import __version__, autostart, i18n, paths, register
+from check_gif import APP_NAME, __version__, autostart, i18n, paths, register
 from check_gif.i18n import tr, tr_plural
 from check_gif.logic import (
     MAX_LISTED,
@@ -190,7 +190,7 @@ class CheckGifApp:
         self.theme.apply(self.settings.theme)
         self.fonts = Fonts(root)
 
-        root.title("Check_GIF")
+        root.title(APP_NAME)
         center_window(root, self.WIDTH, self.HEIGHT)
         root.minsize(560, 360)
         set_window_icon(root, "main.ico")
@@ -542,7 +542,7 @@ class CheckGifApp:
 
     def _update_unread(self) -> None:
         count = len(self.unread_keys)
-        self.root.title(f"Check_GIF ({count})" if count else "Check_GIF")
+        self.root.title(f"{APP_NAME} ({count})" if count else APP_NAME)
         if self.tray is not None:
             self.tray.set_badge(count > 0)
             self.tray.set_tooltip(tr_plural("tray.tooltip.new", count) if count else tr("tray.tooltip"))
@@ -838,7 +838,9 @@ class AboutWindow:
 
         frame = ttk.Frame(self.window, padding=(20, 16))
         frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(frame, text="Check_GIF", font=app.fonts.title, anchor=tk.W).pack(fill=tk.X)
+        ttk.Label(frame, text=APP_NAME, font=app.fonts.title, anchor=tk.W).pack(fill=tk.X)
+        self.subtitle_label = ttk.Label(frame, justify=tk.LEFT, anchor=tk.W, wraplength=self.WRAP)
+        self.subtitle_label.pack(fill=tk.X)
         self.version_label = ttk.Label(frame, font=app.fonts.caption, anchor=tk.W)
         self.version_label.pack(fill=tk.X, pady=(0, 10))
         self.description_label = ttk.Label(frame, justify=tk.LEFT, anchor=tk.W, wraplength=self.WRAP)
@@ -867,6 +869,7 @@ class AboutWindow:
 
     def update_texts(self) -> None:
         self.window.title(tr("about.title"))
+        self.subtitle_label.config(text=tr("about.subtitle"))
         self.version_label.config(text=tr("about.version", version=__version__))
         self.description_label.config(text=tr("about.description"))
         self.features_label.config(text=tr("about.features", default_minutes=DEFAULT_INTERVAL_SECONDS // 60))

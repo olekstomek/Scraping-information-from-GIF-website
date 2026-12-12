@@ -36,6 +36,7 @@ def test_default_config_dir_is_the_platform_user_config_dir(monkeypatch, tmp_pat
     monkeypatch.delenv("CHECK_GIF_CONFIG_DIR")
 
     assert paths.config_dir() == Path(user_config_dir("Check_GIF", appauthor=False, roaming=True))
+    # The old name on purpose: renaming the directory would lose the settings and seen decisions (2.4.0).
     assert paths.config_dir().name == "Check_GIF"
     # Never next to the program, where Windows often forbids writing.
     assert not paths.config_dir().is_relative_to(ROOT)

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "check-gif"
 dynamic = ["version"]
-description = "Checks the GIF (Main Pharmaceutical Inspectorate) website and informs about new messages."
+description = "RDG Checker - notifies about new decisions in the Register of Decisions of the Chief Pharmaceutical Inspectorate (GIF)."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14"
@@ -28,6 +28,7 @@ dev = [
 
 [project.scripts]
 check-gif = "check_gif.app:main"
+rdg-checker = "check_gif.app:main"
 
 [tool.setuptools]
 packages = ["check_gif"]

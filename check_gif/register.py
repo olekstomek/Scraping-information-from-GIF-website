@@ -46,6 +46,7 @@ from datetime import date, datetime
 import requests
 from lxml import etree
 
+from check_gif import __version__
 from check_gif.i18n import tr
 
 log = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ PAGE_URL = os.environ.get("CHECK_GIF_PAGE_URL", DEFAULT_PAGE_URL)
 TIMEOUT = (5, 30)
 # The real file is about 1 MB; anything far bigger is not the register and is not read into memory.
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
-USER_AGENT = "Check_GIF (+https://github.com/olekstomek/Scraping-information-from-GIF-website)"
+USER_AGENT = f"RDG-Checker/{__version__} (+https://github.com/olekstomek/Scraping-information-from-GIF-website)"
 DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d")
 # The GUID in LinkDoPobraniaDecyzji, e.g. .../pobierz-decyzje/EF4BFBD7-B5CD-45AD-871C-54B7291A83CA.
 # Searched anywhere in the link, so a query string or another path layout does not change the key.

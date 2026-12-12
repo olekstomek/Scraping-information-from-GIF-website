@@ -38,7 +38,7 @@ def real_tray(tk_interpreter):
         menus.append(m)
         return m
 
-    icon = Tray.create(tk_interpreter, ICON, "Check_GIF", lambda: opened.append("open"), menu)
+    icon = Tray.create(tk_interpreter, ICON, "RDG Checker", lambda: opened.append("open"), menu)
     assert icon is not None
     yield icon, opened
     icon.destroy()
@@ -59,8 +59,8 @@ class TestRealTray:
 
         icon.set_badge(True)
         assert str(tk_interpreter.tk.call("tk", "systray", "configure", "-image")) == str(icon.badge)
-        icon.set_tooltip("Check_GIF: 2 nowe decyzje")
-        assert tk_interpreter.tk.call("tk", "systray", "configure", "-text") == "Check_GIF: 2 nowe decyzje"
+        icon.set_tooltip("RDG Checker: 2 nowe decyzje")
+        assert tk_interpreter.tk.call("tk", "systray", "configure", "-text") == "RDG Checker: 2 nowe decyzje"
         icon.set_badge(False)
         assert str(tk_interpreter.tk.call("tk", "systray", "configure", "-image")) == str(icon.icon)
 
@@ -83,7 +83,7 @@ class TestRealTray:
 def test_no_tray_without_tk_systray(tk_interpreter, monkeypatch) -> None:
     monkeypatch.setattr(tray_module, "tk_has_systray", lambda _root: False)
 
-    assert Tray.create(tk_interpreter, ICON, "Check_GIF", lambda: None, lambda: None) is None
+    assert Tray.create(tk_interpreter, ICON, "RDG Checker", lambda: None, lambda: None) is None
 
 
 def test_failure_to_create_gives_no_tray(tk_interpreter, monkeypatch) -> None:
@@ -93,4 +93,4 @@ def test_failure_to_create_gives_no_tray(tk_interpreter, monkeypatch) -> None:
     monkeypatch.setattr(tray_module, "tk_has_systray", lambda _root: True)
     monkeypatch.setattr(Tray, "__init__", broken)
 
-    assert Tray.create(tk_interpreter, ICON, "Check_GIF", lambda: None, lambda: None) is None
+    assert Tray.create(tk_interpreter, ICON, "RDG Checker", lambda: None, lambda: None) is None

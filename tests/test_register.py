@@ -380,7 +380,7 @@ class TestAgainstFakeGifServer:
         monkeypatch.setattr(requests.Session, "get", spy)
         register.fetch_register(fake_gif.url("register.xml"))
 
-        assert seen["headers"]["User-Agent"].startswith("Check_GIF")
+        assert seen["headers"]["User-Agent"].startswith("RDG-Checker/")
         assert seen["timeout"] == register.TIMEOUT
 
     @pytest.mark.parametrize("status", [404, 500, 503])
