@@ -1,10 +1,13 @@
 """requirements.txt (exact, tested pins) must stay within the ranges declared in pyproject.toml."""
 
+import re
 import tomllib
 from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
+
+import check_gif
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,3 +39,13 @@ def test_every_pin_is_declared_in_pyproject() -> None:
     names = {r.name.lower() for r in declared()}
 
     assert set(pins("requirements.txt") | pins("requirements-dev.txt")) <= names
+
+
+def test_version_has_one_source() -> None:
+    # pyproject.toml takes the version from check_gif.__version__ (shown in the About window),
+    # so a release bumps it in one place.
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "version" not in pyproject["project"]
+    assert "version" in pyproject["project"]["dynamic"]
+    assert pyproject["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "check_gif.__version__"}
+    assert re.fullmatch(r"\d+\.\d+\.\d+", check_gif.__version__)

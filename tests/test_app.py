@@ -19,6 +19,7 @@ from tests.test_register import ALL_KEYS, ESOTKALENO, FLUCINAR, SLOW_MAG
 
 tk = pytest.importorskip("tkinter")
 
+import check_gif  # noqa: E402
 from check_gif import app as app_module  # noqa: E402
 from check_gif.app import CheckGifApp  # noqa: E402
 from check_gif.register import LastSeen, Seen  # noqa: E402
@@ -727,13 +728,121 @@ def menu_labels(app: CheckGifApp) -> list[str]:
     return [menu.entrycget(i, "label") for i in entries if menu.type(i) != "tearoff"]
 
 
+def cascade_menu(app: CheckGifApp, cascade: str) -> tk.Menu:
+    menubar = app.root.nametowidget(app.root.cget("menu"))
+    for i in range(menubar.index(tk.END) + 1):
+        if menubar.type(i) == "cascade" and menubar.entrycget(i, "label") == cascade:
+            return menubar.nametowidget(menubar.entrycget(i, "menu"))
+    raise AssertionError(f"no menu {cascade!r}")
+
+
+def command_indexes(menu: tk.Menu) -> list[int]:
+    return [i for i in range(menu.index(tk.END) + 1) if menu.type(i) == "command"]
+
+
+def submenu_labels(app: CheckGifApp, cascade: str) -> list[str]:
+    menu = cascade_menu(app, cascade)
+    return [menu.entrycget(i, "label") for i in command_indexes(menu)]
+
+
+def invoke_menu(app: CheckGifApp, cascade: str, label: str) -> None:
+    menu = cascade_menu(app, cascade)
+    menu.invoke(next(i for i in command_indexes(menu) if menu.entrycget(i, "label") == label))
+
+
+class TestHelpMenu:
+    def test_help_menu_entries(self, make_app) -> None:
+        app = make_app()
+
+        assert submenu_labels(app, "Pomoc") == ["Jak korzystać z programu", "Zgłoś problem…", "O programie"]
+
+    def test_report_a_problem_opens_the_github_issues(self, make_app, opened_urls) -> None:
+        app = make_app()
+
+        invoke_menu(app, "Pomoc", "Zgłoś problem…")
+
+        assert opened_urls == ["https://github.com/olekstomek/Scraping-information-from-GIF-website/issues"]
+
+    def test_help_window_describes_the_program(self, make_app, opened_urls, tmp_path) -> None:
+        app = make_app()
+
+        invoke_menu(app, "Pomoc", "Jak korzystać z programu")
+        window = app.help_window
+        text = window.content()
+
+        assert window.window.title() == "Pomoc - jak korzystać z Check_GIF"
+        for heading in ("Skąd pochodzą dane", "Ikona w zasobniku", "Rodzaje decyzji", "Uruchamianie razem z systemem"):
+            assert heading in text
+        assert "https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml" in text
+        # The numbers come from the program's settings, not from a copy in the text.
+        assert "co 30 minut" in text
+        assert "od 5 do 60 minut" in text
+        assert str(tmp_path) in text
+        # Read only.
+        assert window.text.cget("state") == tk.DISABLED
+        window.report_button.invoke()
+        assert opened_urls == [app_module.ISSUES_URL]
+
+    def test_help_window_is_opened_once(self, make_app) -> None:
+        app = make_app()
+        # F1 opens it too (not generated here: a key event needs the focus, unreliable on CI).
+        assert app.root.bind("<F1>")
+
+        app.show_help()
+        first = app.help_window
+        app.show_help()
+        assert app.help_window is first
+
+        first.close_button.invoke()
+        assert not first.window.winfo_exists()
+        app.show_help()
+        assert app.help_window is not first
+        assert app.help_window.window.winfo_exists()
+
+    def test_about_window(self, make_app, opened_urls) -> None:
+        app = make_app()
+
+        invoke_menu(app, "Pomoc", "O programie")
+        window = app.about_window
+
+        assert window.window.title() == "O programie Check_GIF"
+        assert window.version_label.cget("text") == f"Wersja {check_gif.__version__}"
+        assert "co 30 minut" in window.features_label.cget("text")
+        assert window.environment_label.cget("text").startswith("Python ")
+        assert window.url_label.cget("text") == app_module.REPOSITORY_URL
+        window.source_button.invoke()
+        window.report_button.invoke()
+        assert opened_urls == [app_module.REPOSITORY_URL, app_module.ISSUES_URL]
+
+        app.about()
+        assert app.about_window is window
+        window.close_button.invoke()
+        assert not window.window.winfo_exists()
+
+    def test_open_help_and_about_follow_the_language(self, make_app, dialogs) -> None:
+        app = make_app()
+        app.show_help()
+        app.about()
+
+        app.open_settings()
+        app.settings_window.language.set("en")
+        app.settings_window.save()
+
+        assert submenu_labels(app, "Help") == ["How to use the program", "Report a problem…", "About Check_GIF"]
+        assert app.help_window.window.title() == "Help - how to use Check_GIF"
+        assert "Where the data comes from" in app.help_window.content()
+        assert "every 30 minutes" in app.help_window.content()
+        assert app.about_window.window.title() == "About Check_GIF"
+        assert app.about_window.version_label.cget("text") == f"Version {check_gif.__version__}"
+
+
 class TestLanguage:
     def test_polish_by_default(self, make_app) -> None:
         app = make_app()
         wait_for_check(app)
 
         assert app.check_button.cget("text") == "Sprawdź nowe komunikaty"
-        assert menu_labels(app) == ["Opcje", "O programie"]
+        assert menu_labels(app) == ["Opcje", "Pomoc"]
         assert app.new_decisions_window.download_buttons[0][1].cget("text") == "Pobierz decyzję"
         # Polish decimal comma: "(30,00 min)".
         assert re.search(r"\(\d+,\d\d min\)$", app.countdown_label.cget("text"))
@@ -763,7 +872,7 @@ class TestLanguage:
         assert app.status_label.cget("text") == "3 new messages on GIF website!"
         assert app.check_button.cget("text") == "Check new communicates"
         assert app.last_check_label.cget("text").startswith("Last check new information: ")
-        assert menu_labels(app) == ["Options", "About"]
+        assert menu_labels(app) == ["Options", "Help"]
         # The menu in the old language is destroyed, not left behind in Tk.
         assert app.root.cget("menu") != old_menu
         assert not app.root.tk.call("winfo", "exists", old_menu)

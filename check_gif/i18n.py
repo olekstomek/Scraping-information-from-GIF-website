@@ -52,11 +52,113 @@ CATALOGS: dict[str, dict[str, str]] = {
         "menu.options": "Options",
         "menu.settings": "Settings",
         "menu.exit": "Exit",
-        "menu.about": "About",
-        "about.title": "Information",
-        "about.text": (
-            "The program checks the register of decisions of GIF (Main Pharmaceutical Inspectorate) "
-            "and informs about new decisions.\nSource code: {url}"
+        "menu.help": "Help",
+        "menu.help.guide": "How to use the program",
+        "menu.report": "Report a problem…",
+        "menu.about": "About Check_GIF",
+        # about window
+        "about.title": "About Check_GIF",
+        "about.version": "Version {version}",
+        "about.description": (
+            "Watches the register of decisions of GIF (Main Pharmaceutical Inspectorate, rdg.ezdrowie.gov.pl) "
+            "and lets you know about new decisions on medicinal products."
+        ),
+        "about.features": (
+            "• checks the register's XML export, by default every 30 minutes\n"
+            "• colour-coded list of the newest decisions, download with one click\n"
+            "• desktop notifications and a tray icon\n"
+            "• choice of the kinds of decision to be notified about\n"
+            "• light / dark theme, Polish and English, start with the system"
+        ),
+        "about.environment": "Python {python} · Tk {tk} · {system}",
+        "about.license": "MIT License · © 2019 olekstomek",
+        "about.source": "Source code (GitHub)",
+        "about.report": "Report a problem",
+        "about.close": "Close",
+        # help window
+        "help.title": "Help - how to use Check_GIF",
+        "help.report": "Report a problem",
+        "help.close": "Close",
+        "help.intro.title": "What the program does",
+        "help.intro.text": (
+            "Check_GIF watches the register of decisions of the Main Pharmaceutical Inspectorate (GIF) and tells "
+            "you when a new decision appears: a withdrawal from the market, a suspension, a ban on placing on the "
+            "market, a re-approval or a suspension of advertising. It works in the background, so there is no need "
+            "to check the register page yourself."
+        ),
+        "help.source.title": "Where the data comes from",
+        "help.source.text": (
+            "The program downloads the XML export of the register "
+            '(https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml, the same data as the "download XML" button '
+            "on the register page). It does not read the web page itself, so a new look of the page does not break "
+            "it. Every decision has a unique id; the program remembers the ids it has already reported, so each "
+            "decision is reported once, also one published while the computer was off."
+        ),
+        "help.checking.title": "Checking",
+        "help.checking.text": (
+            "The register is checked at start and then automatically every {default_minutes} minutes (the default; "
+            "from {min_minutes} to {max_minutes} minutes can be set in the settings). The bottom of the main window "
+            'shows the time left to the next check, the top when the last check took place. The "Check new '
+            'communicates" button checks at once. "N new messages on GIF website!" means that new decisions '
+            'were found, "Check failed" that the register could not be downloaded (the details are shown after '
+            "a manual check)."
+        ),
+        "help.list.title": "List of decisions and downloading",
+        "help.list.text": (
+            "The main window lists the newest decisions (the last 30 of the kinds you are notified about) with the "
+            "date, kind, product and number. The kind is coloured: withdrawal and ban red, suspension orange, "
+            "re-approval green, suspension of advertising grey. Decisions found since the program started are in "
+            'bold. Select a decision and click "Download decision" (or double-click it) to open the document '
+            'in the browser; "Open register" opens the register page.'
+        ),
+        "help.notifications.title": "New decisions and notifications",
+        "help.notifications.text": (
+            'When new decisions are found, the program shows a desktop notification with the buttons "Download '
+            'decision" (one decision) or "Show list" (more) and "Open register". Clicking the notification '
+            'opens the "New messages in GIF" window, which lists every new decision with its own "Download '
+            'decision" button. Where notifications cannot be shown (switched off in the Windows settings, no '
+            "notification service on Linux), that window opens right away."
+        ),
+        "help.tray.title": "Tray icon",
+        "help.tray.text": (
+            "The program keeps its icon in the system tray (next to the clock). A red dot on it means new decisions "
+            "nobody has looked at yet. Closing the main window only hides it in the tray: the checks go on. Click "
+            "the icon to open the window; right-click it for a menu (show window, check now, settings, exit). To "
+            'quit, use "Exit" in that menu or in "Options". Without a tray (e.g. GNOME without the '
+            "AppIndicator extension) the close button quits the program."
+        ),
+        "help.kinds.title": "Kinds of decision",
+        "help.kinds.text": (
+            'In the settings ("Notify about decisions") you choose the kinds of decision you want to hear '
+            "about; by default all are ticked. A decision with several kinds is reported if any of them is ticked. "
+            "While a kind is unticked, an orange warning at the bottom of the main window lists the kinds that are "
+            "reported. Decisions of unticked kinds are still remembered, so ticking a kind again does not bring old "
+            "ones back. Kinds GIF adds in the future are always reported."
+        ),
+        "help.settings.title": "Settings",
+        "help.settings.text": (
+            "In Options > Settings you can turn automatic checking on or off and set how often it runs (in "
+            "seconds), choose whether a manual check restarts the countdown and whether to ask before quitting, "
+            "and pick the appearance (as in the system, light or dark) and the language (Polski or English). "
+            'Changes apply after "Save settings"; "Default settings" fills in the default values (they '
+            "need saving too)."
+        ),
+        "help.autostart.title": "Start with the system",
+        "help.autostart.text": (
+            'Tick "Start Check_GIF when I log in" in the settings and save: the program then starts in the tray '
+            "when you log in (Windows: listed in Task Manager > Startup apps; Linux: ~/.config/autostart). After "
+            "moving the program to another folder, tick it and save again."
+        ),
+        "help.files.title": "Where the settings are kept",
+        "help.files.text": (
+            "The settings (settings.json) and the list of decisions already reported (last_seen.json) are kept "
+            "in:\n{config_dir}"
+        ),
+        "help.problems.title": "Problems and ideas",
+        "help.problems.text": (
+            "Something does not work, or you have an idea? Choose Help > Report a problem (or the button below): it "
+            "opens the project's issues page on GitHub. Please give the version from Help > About Check_GIF and "
+            "describe what happened."
         ),
         "quit.title": "Quit",
         "quit.text": "Do you really wish to quit?",
@@ -171,11 +273,114 @@ CATALOGS: dict[str, dict[str, str]] = {
         "menu.options": "Opcje",
         "menu.settings": "Ustawienia",
         "menu.exit": "Zakończ",
+        "menu.help": "Pomoc",
+        "menu.help.guide": "Jak korzystać z programu",
+        "menu.report": "Zgłoś problem…",
         "menu.about": "O programie",
-        "about.title": "Informacja",
-        "about.text": (
-            "Program sprawdza rejestr decyzji GIF (Głównego Inspektoratu Farmaceutycznego) "
-            "i informuje o nowych decyzjach.\nKod źródłowy: {url}"
+        # about window
+        "about.title": "O programie Check_GIF",
+        "about.version": "Wersja {version}",
+        "about.description": (
+            "Obserwuje rejestr decyzji GIF (Głównego Inspektoratu Farmaceutycznego, rdg.ezdrowie.gov.pl) "
+            "i powiadamia o nowych decyzjach dotyczących produktów leczniczych."
+        ),
+        "about.features": (
+            "• sprawdza eksport XML rejestru, domyślnie co 30 minut\n"
+            "• kolorowa lista najnowszych decyzji, pobieranie jednym kliknięciem\n"
+            "• powiadomienia systemowe i ikona w zasobniku\n"
+            "• wybór rodzajów decyzji, o których program powiadamia\n"
+            "• jasny / ciemny motyw, język polski i angielski, start razem z systemem"
+        ),
+        "about.environment": "Python {python} · Tk {tk} · {system}",
+        "about.license": "Licencja MIT · © 2019 olekstomek",
+        "about.source": "Kod źródłowy (GitHub)",
+        "about.report": "Zgłoś problem",
+        "about.close": "Zamknij",
+        # help window
+        "help.title": "Pomoc - jak korzystać z Check_GIF",
+        "help.report": "Zgłoś problem",
+        "help.close": "Zamknij",
+        "help.intro.title": "Do czego służy program",
+        "help.intro.text": (
+            "Check_GIF obserwuje rejestr decyzji Głównego Inspektoratu Farmaceutycznego (GIF) i powiadamia, gdy "
+            "pojawi się nowa decyzja: wycofanie z obrotu, wstrzymanie w obrocie, zakaz wprowadzania do obrotu, "
+            "ponowne dopuszczenie do obrotu albo wstrzymanie reklam. Działa w tle, więc nie trzeba samodzielnie "
+            "zaglądać na stronę rejestru."
+        ),
+        "help.source.title": "Skąd pochodzą dane",
+        "help.source.text": (
+            "Program pobiera eksport XML rejestru (https://rdg.ezdrowie.gov.pl/Decision/DownloadPublicXml, te same "
+            "dane co przycisk „pobierz XML” na stronie rejestru). Nie czyta samej strony WWW, więc zmiana jej "
+            "wyglądu nie psuje programu. Każda decyzja ma unikalny identyfikator; program pamięta te, które już "
+            "zgłosił, dlatego każda decyzja jest zgłaszana raz, także ta opublikowana, gdy komputer był wyłączony."
+        ),
+        "help.checking.title": "Sprawdzanie",
+        "help.checking.text": (
+            "Rejestr jest sprawdzany przy starcie, a potem automatycznie co {default_minutes} minut (domyślnie; "
+            "w ustawieniach można wybrać od {min_minutes} do {max_minutes} minut). Na dole głównego okna widać czas "
+            "do następnego sprawdzenia, na górze, kiedy odbyło się ostatnie. Przycisk „Sprawdź nowe komunikaty” "
+            "sprawdza od razu. Napis „N nowych komunikatów na stronie GIF!” oznacza, że znaleziono nowe decyzje, "
+            "a „Sprawdzanie nie powiodło się”, że nie udało się pobrać rejestru (szczegóły pojawiają się po "
+            "ręcznym sprawdzeniu)."
+        ),
+        "help.list.title": "Lista decyzji i pobieranie",
+        "help.list.text": (
+            "Główne okno pokazuje najnowsze decyzje (30 ostatnich spośród rodzajów, o których program powiadamia): "
+            "datę, rodzaj, produkt i numer. Rodzaj jest oznaczony kolorem: wycofanie i zakaz na czerwono, "
+            "wstrzymanie na pomarańczowo, ponowne dopuszczenie na zielono, wstrzymanie reklam na szaro. Decyzje "
+            "znalezione od uruchomienia programu są pogrubione. Zaznacz decyzję i kliknij „Pobierz decyzję” (albo "
+            "kliknij ją dwukrotnie), aby otworzyć dokument w przeglądarce; „Otwórz rejestr” otwiera stronę rejestru."
+        ),
+        "help.notifications.title": "Nowe decyzje i powiadomienia",
+        "help.notifications.text": (
+            "Gdy pojawią się nowe decyzje, program pokazuje powiadomienie systemowe z przyciskami „Pobierz "
+            "decyzję” (jedna decyzja) lub „Pokaż listę” (kilka) oraz „Otwórz rejestr”. Kliknięcie powiadomienia "
+            "otwiera okno „Nowe komunikaty GIF” z listą nowych decyzji, każda z własnym przyciskiem „Pobierz "
+            "decyzję”. Jeśli powiadomień nie da się pokazać (wyłączone w ustawieniach Windows, brak usługi "
+            "powiadomień w Linuksie), to okno otwiera się od razu."
+        ),
+        "help.tray.title": "Ikona w zasobniku",
+        "help.tray.text": (
+            "Program trzyma swoją ikonę w zasobniku systemowym (obok zegara). Czerwona kropka na ikonie oznacza "
+            "nowe decyzje, których nikt jeszcze nie obejrzał. Zamknięcie głównego okna tylko chowa je do "
+            "zasobnika, a sprawdzanie trwa dalej. Kliknij ikonę, aby otworzyć okno; prawy przycisk myszy otwiera "
+            "menu (pokaż okno, sprawdź teraz, ustawienia, zakończ). Aby zamknąć program, wybierz „Zakończ” w tym "
+            "menu albo w menu „Opcje”. Bez zasobnika (np. GNOME bez rozszerzenia AppIndicator) przycisk zamknięcia "
+            "okna kończy program."
+        ),
+        "help.kinds.title": "Rodzaje decyzji",
+        "help.kinds.text": (
+            "W ustawieniach („Powiadamiaj o decyzjach”) wybierasz rodzaje decyzji, o których chcesz wiedzieć; "
+            "domyślnie zaznaczone są wszystkie. Decyzja z kilkoma rodzajami jest zgłaszana, jeśli zaznaczony jest "
+            "którykolwiek z nich. Gdy jakiś rodzaj jest odznaczony, pomarańczowe ostrzeżenie na dole głównego okna "
+            "wymienia rodzaje, które są zgłaszane. Decyzje odznaczonych rodzajów i tak są zapamiętywane, więc "
+            "ponowne zaznaczenie rodzaju nie przywraca starych decyzji. Rodzaje, które GIF doda w przyszłości, są "
+            "zawsze zgłaszane."
+        ),
+        "help.settings.title": "Ustawienia",
+        "help.settings.text": (
+            "W menu Opcje > Ustawienia można włączyć lub wyłączyć automatyczne sprawdzanie i ustawić, jak często ma "
+            "się odbywać (w sekundach), wybrać, czy ręczne sprawdzenie zaczyna odliczanie od nowa i czy pytać przed "
+            "zamknięciem programu, a także wygląd (jak w systemie, jasny, ciemny) i język (polski lub angielski). "
+            "Zmiany obowiązują po kliknięciu „Zapisz ustawienia”; „Ustawienia domyślne” wpisuje wartości domyślne "
+            "(je też trzeba zapisać)."
+        ),
+        "help.autostart.title": "Uruchamianie razem z systemem",
+        "help.autostart.text": (
+            "Zaznacz w ustawieniach „Uruchom Check_GIF po zalogowaniu” i zapisz: program będzie wtedy startował "
+            "w zasobniku po zalogowaniu (Windows: widoczny w Menedżerze zadań > Aplikacje autostartu; Linux: "
+            "~/.config/autostart). Po przeniesieniu programu do innego folderu zaznacz tę opcję i zapisz ponownie."
+        ),
+        "help.files.title": "Gdzie są zapisywane ustawienia",
+        "help.files.text": (
+            "Ustawienia (settings.json) i lista już zgłoszonych decyzji (last_seen.json) są zapisane w katalogu:"
+            "\n{config_dir}"
+        ),
+        "help.problems.title": "Problemy i pomysły",
+        "help.problems.text": (
+            "Coś nie działa albo masz pomysł na zmianę? Wybierz Pomoc > Zgłoś problem (lub przycisk poniżej): "
+            "otworzy się strona zgłoszeń (Issues) projektu na GitHubie. Podaj wersję z okna Pomoc > O programie "
+            "i opisz, co się stało."
         ),
         "quit.title": "Zakończ",
         "quit.text": "Czy na pewno chcesz zakończyć program?",
