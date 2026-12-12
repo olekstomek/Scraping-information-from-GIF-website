@@ -232,7 +232,9 @@ CATALOGS: dict[str, dict[str, str]] = {
         "updates.up_to_date": "You have the newest version of RDG Checker ({current}).",
         "updates.no_releases": "No version of RDG Checker has been released on GitHub yet. You have {current}.",
         "updates.failed": "Cannot check for updates:\n{error}",
-        "updates.error.download": "GitHub cannot be reached ({error})",
+        "updates.error.download": "GitHub cannot be reached. Check the internet connection.",
+        "updates.error.status": "GitHub answered with an error (HTTP {status}).",
+        "updates.error.unexpected": "Unexpected error ({error}).",
         "updates.error.rate_limit": "GitHub limits the number of checks from this network; try again in an hour.",
         "updates.error.invalid": "GitHub sent an unexpected answer.",
         # settings window
@@ -487,7 +489,9 @@ CATALOGS: dict[str, dict[str, str]] = {
         "updates.up_to_date": "Masz najnowszą wersję RDG Checker ({current}).",
         "updates.no_releases": "Na GitHubie nie wydano jeszcze żadnej wersji RDG Checker. Masz wersję {current}.",
         "updates.failed": "Nie można sprawdzić aktualizacji:\n{error}",
-        "updates.error.download": "Brak połączenia z GitHubem ({error})",
+        "updates.error.download": "Brak połączenia z GitHubem. Sprawdź połączenie z internetem.",
+        "updates.error.status": "GitHub zwrócił błąd (HTTP {status}).",
+        "updates.error.unexpected": "Nieoczekiwany błąd ({error}).",
         "updates.error.rate_limit": "GitHub ogranicza liczbę zapytań z tej sieci; spróbuj ponownie za godzinę.",
         "updates.error.invalid": "GitHub zwrócił nieoczekiwaną odpowiedź.",
         # settings window

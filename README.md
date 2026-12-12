@@ -113,11 +113,11 @@ Example `settings.json`:
 
 ### New versions
 
-At start and then once a day (while it runs) the program asks GitHub for the newest release of this repository
+At start and then once a day (while it runs; an hour after a failed attempt, e.g. no network yet) the program asks GitHub for the newest release of this repository
 (`https://api.github.com/repos/olekstomek/Scraping-information-from-GIF-website/releases/latest`) and compares its tag
 (e.g. `v2.5.0`) with its own version. If the release is newer, it says so once: a desktop notification with the button
 "Open release page" ("Otwórz stronę wydania") or, where notifications cannot be shown, a question whether to open that
-page. The same version is not announced again (also after a restart: the announced version is kept in `updates.json`
+page (asked when the main window is shown, not while the program is hidden in the tray). The same version is not announced again (also after a restart: the announced version is kept in `updates.json`
 next to the settings); a still newer one is. Nothing is downloaded or installed automatically: you download the new
 version from the release page.
 

@@ -53,7 +53,10 @@ class TestParseVersion:
         assert parse_version("v2.10.0") > parse_version("v2.9.0")
 
     def test_the_program_version_is_a_plain_version(self) -> None:
+        # Otherwise CURRENT_VERSION falls back to 0.0.0 and every release looks newer.
+        assert parse_version(__version__) is not None
         assert parse_version(__version__) == updates.CURRENT_VERSION
+        assert updates.CURRENT_VERSION > (0, 0, 0)
 
 
 class TestReleasePageUrl:
@@ -189,8 +192,17 @@ class TestFetch:
         fake_github.respond(200, release("v9.0.0"))
         fake_github.delay = 1.0
 
-        with pytest.raises(UpdateError, match="GitHub cannot be reached"):
+        with pytest.raises(UpdateError, match="GitHub cannot be reached") as error:
             fetch_latest_release(fake_github.url, timeout=0.2)
+        # The message is for the user: no address, no socket details (those go to the log).
+        assert str(error.value) == "GitHub cannot be reached. Check the internet connection."
+
+    def test_an_error_status_is_named(self, fake_github) -> None:
+        fake_github.respond(500, {"message": "Server Error"})
+
+        with pytest.raises(UpdateError) as error:
+            fetch_latest_release(fake_github.url)
+        assert str(error.value) == "GitHub answered with an error (HTTP 500)."
 
     def test_no_server(self) -> None:
         with pytest.raises(UpdateError):

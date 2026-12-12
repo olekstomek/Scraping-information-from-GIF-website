@@ -187,9 +187,13 @@ class CheckGifApp:
         self.unread_keys: set[str] = set()
         self._told_about_tray = False
         # Update check: the newest version already announced (announced once), when GitHub was
-        # last asked (None = not yet), the running request and whether the user asked for it.
+        # last asked (None = not yet), how long until it is asked again (a day, an hour after a
+        # failure), the running request, whether the user asked for it, and a question about a
+        # new version kept until the main window is shown.
         self.notified_version = updates.load_notified_version(self.updates_file)
         self._last_update_check: datetime | None = None
+        self._update_interval_seconds = updates.CHECK_INTERVAL_SECONDS
+        self._update_question: tuple[updates.Release, str] | None = None
         self._update_pending: Future[updates.UpdateCheck] | None = None
         self._update_manual = False
 
@@ -566,6 +570,7 @@ class CheckGifApp:
         self._update_countdown_label()
         if self.settings.check_for_updates and self._update_check_due():
             self.start_update_check(manual=False)
+        self._ask_postponed_update_question()
         self.root.after(1000, self._tick)
 
     def _update_countdown_label(self) -> None:
@@ -722,7 +727,7 @@ class CheckGifApp:
         now = now or datetime.now()
         # Wall-clock time, so a computer that slept through the night asks when it wakes up; a clock
         # set back would otherwise postpone the next check until it caught up.
-        return now < last or (now - last).total_seconds() >= updates.CHECK_INTERVAL_SECONDS
+        return now < last or (now - last).total_seconds() >= self._update_interval_seconds
 
     def check_for_updates(self) -> None:
         """Help > Check for updates: ask GitHub now and show the answer, whatever it is."""
@@ -757,11 +762,20 @@ class CheckGifApp:
         except Exception as exc:
             if isinstance(exc, updates.UpdateError):
                 log.warning("Update check failed: %s", exc)
+                message = str(exc)
             else:
                 log.exception("Unexpected error during the update check")
-            # An automatic check fails quietly (e.g. offline): it is tried again tomorrow.
+                message = tr("updates.error.unexpected", error=exc)
+            # An automatic check fails quietly and is tried again in an hour: e.g. a program started
+            # with the system before the network was up must not wait a whole day.
+            self._update_interval_seconds = updates.RETRY_AFTER_ERROR_SECONDS
             if manual:
-                messagebox.showerror(tr("updates.title"), tr("updates.failed", error=exc), parent=self.root)
+                messagebox.showerror(tr("updates.title"), tr("updates.failed", error=message), parent=self.root)
+            return
+        self._update_interval_seconds = updates.CHECK_INTERVAL_SECONDS
+        if not manual and not self.settings.check_for_updates:
+            # Switched off while GitHub was being asked: say nothing.
+            log.info("Update check switched off meanwhile, ignoring its answer")
             return
         self._on_update_checked(check, manual)
 
@@ -778,6 +792,7 @@ class CheckGifApp:
         already_told = self.notified_version is not None and self.notified_version >= latest.version
         self._remember_notified(latest.version)
         if manual:
+            self._update_question = None  # answered right now instead
             self._ask_to_open_release(latest, current)
         elif not already_told:
             self.announce_update(latest, current)
@@ -785,7 +800,7 @@ class CheckGifApp:
     def announce_update(self, release: updates.Release, current: str) -> None:
         """A desktop notification with a button to the release page; a question where that fails."""
         if self.toasts is None:
-            self._ask_to_open_release(release, current)
+            self._ask_when_window_shown(release, current)
             return
 
         def open_page() -> None:
@@ -797,7 +812,28 @@ class CheckGifApp:
             [(tr("toast.update.open"), open_page)],
             on_clicked=open_page,
         )
-        self.toasts.send(toast, on_failed=lambda _exc: self._ask_to_open_release(release, current))
+        self.toasts.send(toast, on_failed=lambda _exc: self._ask_when_window_shown(release, current))
+
+    def _ask_when_window_shown(self, release: updates.Release, current: str) -> None:
+        """The question of an automatic check, put off while the main window is hidden in the tray.
+
+        A dialog of a hidden (withdrawn) window may open behind other windows or pop up out of
+        nowhere; it is asked once the user opens the window (checked every second in _tick).
+        """
+        self._update_question = (release, current)
+        self._ask_postponed_update_question()
+
+    def _ask_postponed_update_question(self) -> None:
+        if self._update_question is None:
+            return
+        try:
+            shown = self.root.state() == "normal"
+        except tk.TclError:
+            return
+        if shown:
+            release, current = self._update_question
+            self._update_question = None
+            self._ask_to_open_release(release, current)
 
     def _ask_to_open_release(self, release: updates.Release, current: str) -> None:
         text = tr("updates.available", latest=release.version_text, current=current)

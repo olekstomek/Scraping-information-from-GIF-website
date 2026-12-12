@@ -43,6 +43,8 @@ URL = os.environ.get("CHECK_GIF_UPDATES_URL", DEFAULT_URL)
 RELEASES_PAGE_URL = f"{REPOSITORY_URL}/releases/latest"
 # How often a running program asks again (it also asks at every start).
 CHECK_INTERVAL_SECONDS = 24 * 60 * 60
+# After a failed check (e.g. no network yet right after the computer started): ask again sooner.
+RETRY_AFTER_ERROR_SECONDS = 60 * 60
 
 # (connect timeout, read timeout) in seconds.
 TIMEOUT = (5, 15)
@@ -81,6 +83,8 @@ def format_version(version: Version) -> str:
     return ".".join(map(str, version))
 
 
+# check_gif.__version__ must stay a plain version (tests/test_updates.py checks it): otherwise this
+# would be 0.0.0 and every release would look newer.
 CURRENT_VERSION: Version = parse_version(__version__) or (0, 0, 0)
 
 
@@ -152,10 +156,14 @@ def fetch_latest_release(
                 response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers
             ):
                 raise UpdateError(tr("updates.error.rate_limit"))
-            response.raise_for_status()
+            if response.status_code >= 400:
+                log.warning("GitHub answered %s for %s", response.status_code, url)
+                raise UpdateError(tr("updates.error.status", status=response.status_code))
             content = _read_limited(response)
     except requests.RequestException as exc:
-        raise UpdateError(tr("updates.error.download", error=exc)) from exc
+        # The details (a long text with the address and the socket error) go to the log only.
+        log.warning("Cannot reach %s: %s", url, exc)
+        raise UpdateError(tr("updates.error.download")) from exc
     finally:
         if session is None:
             http.close()

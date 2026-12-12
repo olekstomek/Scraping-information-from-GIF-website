@@ -1534,6 +1534,68 @@ class TestUpdateCheck:
         # The clock was set back: ask rather than wait until it catches up.
         assert app._update_check_due(now - timedelta(minutes=1))
 
+    def test_a_failed_check_is_tried_again_in_an_hour(self, make_app, fake_github, dialogs) -> None:
+        """E.g. started with the system before the network was up: not a whole day without a check."""
+        fake_github.respond(500, {"message": "error"})
+        app = make_app(last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+        now = datetime.now()
+
+        assert not app._update_check_due(now + timedelta(minutes=59))
+        assert app._update_check_due(now + timedelta(hours=1))
+        assert dialogs.kinds() == []
+
+        # Once it works again, the next check is in a day.
+        fake_github.respond(404, {"message": "Not Found"})
+        app._last_update_check -= timedelta(hours=1, seconds=1)
+        self.wait_for_update_check(app, fake_github, requests=2)
+        now = datetime.now()
+        assert not app._update_check_due(now + timedelta(hours=23))
+        assert app._update_check_due(now + timedelta(hours=24))
+
+    def test_the_error_message_is_short(self, make_app, fake_github, dialogs) -> None:
+        app = make_app(settings=Settings(check_for_updates=False), last_seen=Seen(frozenset(ALL_KEYS)))
+        wait_for_check(app)
+        app.updates_url = "http://127.0.0.1:9/releases/latest"  # nothing listens there
+
+        invoke_menu(app, "Pomoc", "Sprawdź aktualizacje…")
+        pump_until(app.root, lambda: app._update_pending is None and dialogs.calls)
+
+        assert dialogs.calls == [("showerror", "Aktualizacje")]
+        assert dialogs.messages[0] == (
+            "Nie można sprawdzić aktualizacji:\nBrak połączenia z GitHubem. Sprawdź połączenie z internetem."
+        )
+
+    def test_switched_off_during_the_check_says_nothing(self, make_app, fake_github, dialogs) -> None:
+        fake_github.respond(200, release("v9.1.0"))
+        fake_github.delay = 0.5
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        assert app._update_pending is not None
+
+        app.apply_settings(Settings(check_for_updates=False))
+        self.wait_for_update_check(app, fake_github)
+
+        assert self.update_toasts(toasts) == []
+        assert dialogs.kinds() == []
+
+    def test_question_waits_until_the_window_is_shown(self, make_app, fake_github, dialogs, opened_urls) -> None:
+        """Without notifications and hidden in the tray: no dialog out of nowhere."""
+        fake_github.respond(200, release("v9.1.0"))
+        tray = FakeTray()
+        app = make_app(tray=tray.factory, toasts=None, start_hidden=True, last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+        deadline = time.monotonic() + 1.5
+        pump_until(app.root, lambda: time.monotonic() > deadline)  # a few ticks of the clock
+        assert app.root.state() == "withdrawn"
+
+        assert dialogs.kinds() == []
+        tray.on_open()
+        pump_until(app.root, lambda: dialogs.calls)
+
+        assert dialogs.calls == [("askyesno", "Aktualizacje")]
+        assert opened_urls == [RELEASE_PAGE.format(tag="v9.1.0")]
+
     def test_settings_window_switches_it_off(self, make_app, fake_github, dialogs, tmp_path) -> None:
         app = make_app()
         app.open_settings()
