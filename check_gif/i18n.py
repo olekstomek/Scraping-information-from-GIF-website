@@ -64,7 +64,7 @@ CATALOGS: dict[str, dict[str, str]] = {
             "and lets you know about new decisions on medicinal products."
         ),
         "about.features": (
-            "• checks the register's XML export, by default every 30 minutes\n"
+            "• checks the register's XML export, by default every {default_minutes} minutes\n"
             "• colour-coded list of the newest decisions, download with one click\n"
             "• desktop notifications and a tray icon\n"
             "• choice of the kinds of decision to be notified about\n"
@@ -105,7 +105,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         ),
         "help.list.title": "List of decisions and downloading",
         "help.list.text": (
-            "The main window lists the newest decisions (the last 30 of the kinds you are notified about) with the "
+            "The main window lists the newest decisions (the last {recent} of the kinds you are notified "
+            "about) with the "
             "date, kind, product and number. The kind is coloured: withdrawal and ban red, suspension orange, "
             "re-approval green, suspension of advertising grey. Decisions found since the program started are in "
             'bold. Select a decision and click "Download decision" (or double-click it) to open the document '
@@ -159,6 +160,11 @@ CATALOGS: dict[str, dict[str, str]] = {
             "Something does not work, or you have an idea? Choose Help > Report a problem (or the button below): it "
             "opens the project's issues page on GitHub. Please give the version from Help > About Check_GIF and "
             "describe what happened."
+        ),
+        "browser.failed.title": "No browser",
+        "browser.failed.text": (
+            "The browser could not be opened. The address has been copied to the clipboard, "
+            "paste it into the browser:\n{url}"
         ),
         "quit.title": "Quit",
         "quit.text": "Do you really wish to quit?",
@@ -285,7 +291,7 @@ CATALOGS: dict[str, dict[str, str]] = {
             "i powiadamia o nowych decyzjach dotyczących produktów leczniczych."
         ),
         "about.features": (
-            "• sprawdza eksport XML rejestru, domyślnie co 30 minut\n"
+            "• sprawdza eksport XML rejestru, domyślnie co {default_minutes} minut\n"
             "• kolorowa lista najnowszych decyzji, pobieranie jednym kliknięciem\n"
             "• powiadomienia systemowe i ikona w zasobniku\n"
             "• wybór rodzajów decyzji, o których program powiadamia\n"
@@ -325,7 +331,8 @@ CATALOGS: dict[str, dict[str, str]] = {
         ),
         "help.list.title": "Lista decyzji i pobieranie",
         "help.list.text": (
-            "Główne okno pokazuje najnowsze decyzje (30 ostatnich spośród rodzajów, o których program powiadamia): "
+            "Główne okno pokazuje najnowsze decyzje ({recent} ostatnich spośród rodzajów, o których "
+            "program powiadamia): "
             "datę, rodzaj, produkt i numer. Rodzaj jest oznaczony kolorem: wycofanie i zakaz na czerwono, "
             "wstrzymanie na pomarańczowo, ponowne dopuszczenie na zielono, wstrzymanie reklam na szaro. Decyzje "
             "znalezione od uruchomienia programu są pogrubione. Zaznacz decyzję i kliknij „Pobierz decyzję” (albo "
@@ -381,6 +388,10 @@ CATALOGS: dict[str, dict[str, str]] = {
             "Coś nie działa albo masz pomysł na zmianę? Wybierz Pomoc > Zgłoś problem (lub przycisk poniżej): "
             "otworzy się strona zgłoszeń (Issues) projektu na GitHubie. Podaj wersję z okna Pomoc > O programie "
             "i opisz, co się stało."
+        ),
+        "browser.failed.title": "Brak przeglądarki",
+        "browser.failed.text": (
+            "Nie udało się otworzyć przeglądarki. Adres został skopiowany do schowka, wklej go w przeglądarce:\n{url}"
         ),
         "quit.title": "Zakończ",
         "quit.text": "Czy na pewno chcesz zakończyć program?",

@@ -196,7 +196,7 @@ class CheckGifApp:
         set_window_icon(root, "main.ico")
         root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.bind("<FocusIn>", lambda _event: self._mark_read_if_visible(), add="+")
-        root.bind("<F1>", lambda _event: self.show_help())
+        self.bind_help_key(root)
 
         self._build_main_window()
         self._on_theme_changed(self.theme.mode or "light")
@@ -409,9 +409,27 @@ class CheckGifApp:
             return
         self.help_window = HelpWindow(self)
 
-    def report_problem(self) -> None:
+    def bind_help_key(self, window: tk.Misc) -> None:
+        """F1 opens the help from ``window`` (each window of the program, not only the main one)."""
+        window.bind("<F1>", lambda _event: self.show_help())
+
+    def open_url(self, url: str, parent: tk.Misc | None = None) -> None:
+        """Open ``url`` in the browser. Where no browser can be opened, copy it to the clipboard
+        and show it, so the user is not left with a click that silently did nothing."""
+        try:
+            opened = webbrowser.open(url)
+        except webbrowser.Error:
+            opened = False
+        if opened:
+            return
+        log.warning("Cannot open a browser for %s", url)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(url)
+        messagebox.showinfo(tr("browser.failed.title"), tr("browser.failed.text", url=url), parent=parent or self.root)
+
+    def report_problem(self, parent: tk.Misc | None = None) -> None:
         """Open the project's GitHub issues in the browser, where a problem can be reported."""
-        webbrowser.open(ISSUES_URL)
+        self.open_url(ISSUES_URL, parent)
 
     def open_settings(self) -> None:
         if self.settings_window is not None and self.settings_window.window.winfo_exists():
@@ -709,13 +727,14 @@ class HelpWindow:
         self.window.minsize(420, 300)
         set_window_icon(self.window, "main.ico")
         self.window.bind("<Escape>", lambda _event: self.close())
+        app.bind_help_key(self.window)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
         frame = ttk.Frame(self.window, padding=(12, 10))
         frame.pack(fill=tk.BOTH, expand=True)
         buttons = ttk.Frame(frame)
         buttons.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
-        self.report_button = ttk.Button(buttons, command=app.report_problem)
+        self.report_button = ttk.Button(buttons, command=lambda: app.report_problem(self.window))
         self.report_button.pack(side=tk.LEFT)
         self.close_button = ttk.Button(buttons, command=self.close)
         self.close_button.pack(side=tk.RIGHT)
@@ -749,6 +768,7 @@ class HelpWindow:
             "default_minutes": DEFAULT_INTERVAL_SECONDS // 60,
             "min_minutes": MIN_INTERVAL_SECONDS // 60,
             "max_minutes": MAX_INTERVAL_SECONDS // 60,
+            "recent": register.RECENT_LIMIT,
             "config_dir": self.app.settings_file.parent,
         }
 
@@ -811,6 +831,9 @@ class AboutWindow:
         self.window.resizable(False, False)
         set_window_icon(self.window, "main.ico")
         self.window.bind("<Escape>", lambda _event: self.close())
+        app.bind_help_key(self.window)
+        # Centred when it opens; later (another language) only its height changes, it stays where it is.
+        self.placed = False
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
         frame = ttk.Frame(self.window, padding=(20, 16))
@@ -832,10 +855,10 @@ class AboutWindow:
         buttons = ttk.Frame(frame)
         buttons.pack(fill=tk.X, pady=(16, 0))
         self.source_button = ttk.Button(
-            buttons, command=lambda: webbrowser.open(REPOSITORY_URL), style=accent_button_style(self.window)
+            buttons, command=lambda: app.open_url(REPOSITORY_URL, self.window), style=accent_button_style(self.window)
         )
         self.source_button.pack(side=tk.LEFT)
-        self.report_button = ttk.Button(buttons, command=app.report_problem)
+        self.report_button = ttk.Button(buttons, command=lambda: app.report_problem(self.window))
         self.report_button.pack(side=tk.LEFT, padx=(8, 0))
         self.close_button = ttk.Button(buttons, command=self.close)
         self.close_button.pack(side=tk.RIGHT)
@@ -846,7 +869,7 @@ class AboutWindow:
         self.window.title(tr("about.title"))
         self.version_label.config(text=tr("about.version", version=__version__))
         self.description_label.config(text=tr("about.description"))
-        self.features_label.config(text=tr("about.features"))
+        self.features_label.config(text=tr("about.features", default_minutes=DEFAULT_INTERVAL_SECONDS // 60))
         self.license_label.config(text=tr("about.license"))
         self.environment_label.config(text=environment_text(self.window))
         self.source_button.config(text=tr("about.source"))
@@ -854,7 +877,12 @@ class AboutWindow:
         self.close_button.config(text=tr("about.close"))
         # Its height follows the texts (another language may need more lines).
         self.window.update_idletasks()
-        center_window(self.window, self.WIDTH, self.window.winfo_reqheight())
+        height = self.window.winfo_reqheight()
+        if self.placed:
+            self.window.geometry(f"{self.WIDTH}x{height}")
+        else:
+            center_window(self.window, self.WIDTH, height)
+            self.placed = True
 
     def show(self) -> None:
         self.window.deiconify()
@@ -890,6 +918,7 @@ class NewDecisionsWindow:
         self.window.minsize(400, 250)
         set_window_icon(self.window, "main.ico")
         self.window.bind("<Escape>", lambda _event: self.close())
+        app.bind_help_key(self.window)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
         frame = ttk.Frame(self.window, padding=(12, 10))
@@ -1006,6 +1035,7 @@ class SettingsWindow:
         self.window.title(tr("settings.title"))
         self.window.resizable(False, False)
         set_window_icon(self.window, "settings.ico")
+        app.bind_help_key(self.window)
 
         self.automatic_checking = tk.IntVar(value=int(current.automatic_checking))
         self.interval = tk.StringVar(value=str(current.interval_seconds))

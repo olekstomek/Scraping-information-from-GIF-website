@@ -21,6 +21,7 @@ tk = pytest.importorskip("tkinter")
 
 import check_gif  # noqa: E402
 from check_gif import app as app_module  # noqa: E402
+from check_gif import i18n  # noqa: E402
 from check_gif.app import CheckGifApp  # noqa: E402
 from check_gif.register import LastSeen, Seen  # noqa: E402
 from check_gif.settings import Settings, load_settings, save_settings  # noqa: E402
@@ -60,7 +61,12 @@ def dialogs(monkeypatch: pytest.MonkeyPatch) -> Dialogs:
 @pytest.fixture
 def opened_urls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     urls: list[str] = []
-    monkeypatch.setattr(app_module.webbrowser, "open", urls.append)
+
+    def open_url(url: str) -> bool:
+        urls.append(url)
+        return True
+
+    monkeypatch.setattr(app_module.webbrowser, "open", open_url)
     return urls
 
 
@@ -785,8 +791,6 @@ class TestHelpMenu:
 
     def test_help_window_is_opened_once(self, make_app) -> None:
         app = make_app()
-        # F1 opens it too (not generated here: a key event needs the focus, unreliable on CI).
-        assert app.root.bind("<F1>")
 
         app.show_help()
         first = app.help_window
@@ -798,6 +802,43 @@ class TestHelpMenu:
         app.show_help()
         assert app.help_window is not first
         assert app.help_window.window.winfo_exists()
+
+    def test_f1_opens_the_help_from_every_window(self, make_app, dialogs) -> None:
+        app = make_app()
+        wait_for_check(app)
+        app.open_settings()
+        app.show_help()
+        app.about()
+
+        # The binding is called directly: generating a key event needs the focus, unreliable on CI.
+        windows = [app.root, app.settings_window.window, app.new_decisions_window.window]
+        windows += [app.help_window.window, app.about_window.window]
+        for window in windows:
+            assert window.bind("<F1>"), window
+
+    def test_url_is_shown_and_copied_when_no_browser_opens(self, make_app, dialogs, monkeypatch) -> None:
+        app = make_app()
+        monkeypatch.setattr(app_module.webbrowser, "open", lambda _url: False)
+
+        invoke_menu(app, "Pomoc", "Zgłoś problem…")
+
+        assert app.root.clipboard_get() == app_module.ISSUES_URL
+        assert dialogs.kinds() == ["showinfo"]
+        assert app_module.ISSUES_URL in dialogs.messages[0]
+
+    def test_about_window_stays_in_place_when_the_language_changes(self, make_app, dialogs) -> None:
+        app = make_app()
+        app.about()
+        window = app.about_window.window
+        window.geometry("+40+50")
+        window.update_idletasks()
+
+        i18n.set_language("en")
+        app.about_window.update_texts()
+        window.update_idletasks()
+
+        assert (window.winfo_x(), window.winfo_y()) == (40, 50)
+        assert window.winfo_width() == app_module.AboutWindow.WIDTH
 
     def test_about_window(self, make_app, opened_urls) -> None:
         app = make_app()
