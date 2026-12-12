@@ -3,14 +3,15 @@
 Settings are stored as JSON with a schema version, so the format can evolve::
 
     {
-      "version": 4,
+      "version": 5,
       "automatic_checking": true,
       "interval_seconds": 1800,
       "reset_timer_after_manual_check": true,
       "confirm_exit": true,
       "ignored_decision_kinds": ["Wstrzymanie reklam"],
       "language": "pl",
-      "theme": "system"
+      "theme": "system",
+      "check_for_updates": true
     }
 
 ``ignored_decision_kinds`` lists the kinds of decision (``<PrzyczynaNazwa>``) the user switched
@@ -23,6 +24,9 @@ program was in English only).
 
 ``theme`` is the look of the windows: ``"system"`` (light or dark, as the operating system is
 set; the default), ``"light"`` or ``"dark"``. Version 3 had no such field and gets ``"system"``.
+
+``check_for_updates``: whether the program asks GitHub, at start and once a day, if a newer
+version has been released (see ``check_gif.updates``). Version 4 had no such field and gets true.
 
 Versions before 2.1 kept a plain text file with four lines (1/0, seconds, 1/0,
 1/0). Such a file is read once (:func:`Settings.from_legacy_text`) and migrated
@@ -45,7 +49,7 @@ from check_gif.storage import atomic_write_text
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 MIN_INTERVAL_SECONDS = 300
 MAX_INTERVAL_SECONDS = 3600
@@ -96,6 +100,7 @@ class Settings:
     ignored_decision_kinds: tuple[str, ...] = ()
     language: str = DEFAULT_LANGUAGE
     theme: str = THEME_SYSTEM
+    check_for_updates: bool = True
 
     def __post_init__(self) -> None:
         self.interval_seconds = clamp_interval(self.interval_seconds)
@@ -197,6 +202,10 @@ def _migrate(data: dict[str, Any], version: int) -> dict[str, Any]:
         # Version 3 had the classic Tk look only; the theme follows the system by default.
         data["theme"] = THEME_SYSTEM
         version = 4
+    if version == 4:
+        # Version 4 did not look for new versions of the program; it does by default now.
+        data["check_for_updates"] = True
+        version = 5
     return data
 
 

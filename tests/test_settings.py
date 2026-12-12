@@ -65,6 +65,7 @@ def test_round_trip_is_versioned_json(tmp_path: Path) -> None:
         "ignored_decision_kinds": [],
         "language": "pl",
         "theme": "system",
+        "check_for_updates": True,
     }
     assert load_settings(path) == settings
 
@@ -241,7 +242,7 @@ class TestIgnoredDecisionKinds:
 
         assert settings == Settings(interval_seconds=900, confirm_exit=False, ignored_decision_kinds=())
         save_settings(path, settings)
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 4
+        assert json.loads(path.read_text(encoding="utf-8"))["version"] == SCHEMA_VERSION == 5
 
     @pytest.mark.parametrize(
         "value", ['"Wstrzymanie reklam"', "[1]", '{"Wstrzymanie reklam": true}', "null", '["ok", null]']
@@ -328,5 +329,30 @@ class TestTheme:
     def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
         path = tmp_path / "settings.json"
         path.write_text(f'{{"version": 4, "interval_seconds": 900, "theme": {value}}}', encoding="utf-8")
+
+        assert load_settings(path) == Settings()
+
+
+class TestCheckForUpdates:
+    def test_on_by_default(self) -> None:
+        assert Settings().check_for_updates is True
+
+    def test_version_4_file_is_migrated_to_checking(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text('{"version": 4, "interval_seconds": 900, "theme": "dark"}', encoding="utf-8")
+
+        assert load_settings(path) == Settings(interval_seconds=900, theme="dark", check_for_updates=True)
+
+    def test_switched_off_is_kept(self, tmp_path: Path) -> None:
+        path = tmp_path / "settings.json"
+        save_settings(path, Settings(check_for_updates=False))
+
+        assert json.loads(path.read_text(encoding="utf-8"))["check_for_updates"] is False
+        assert load_settings(path).check_for_updates is False
+
+    @pytest.mark.parametrize("value", ["1", '"yes"', "null"])
+    def test_wrong_type_makes_the_file_invalid(self, tmp_path: Path, value: str) -> None:
+        path = tmp_path / "settings.json"
+        path.write_text(f'{{"version": 5, "interval_seconds": 900, "check_for_updates": {value}}}', encoding="utf-8")
 
         assert load_settings(path) == Settings()

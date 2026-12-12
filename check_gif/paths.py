@@ -27,6 +27,7 @@ from platformdirs import user_config_dir
 CONFIG_DIR_NAME = "Check_GIF"
 SETTINGS_FILE = "settings.json"
 STATE_FILE = "last_seen.json"
+UPDATES_FILE = "updates.json"
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
@@ -45,6 +46,10 @@ def settings_path() -> Path:
 
 def state_path() -> Path:
     return config_dir() / STATE_FILE
+
+
+def updates_path() -> Path:
+    return config_dir() / UPDATES_FILE
 
 
 def legacy_settings_paths() -> list[Path]:

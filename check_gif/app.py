@@ -24,7 +24,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
-from check_gif import APP_NAME, __version__, autostart, i18n, paths, register
+from check_gif import APP_NAME, REPOSITORY_URL, __version__, autostart, i18n, paths, register, updates
 from check_gif.i18n import tr, tr_plural
 from check_gif.logic import (
     MAX_LISTED,
@@ -57,7 +57,6 @@ POLL_MS = 100
 # After a start in the tray: how long to wait for the tray to take the icon (on Linux it docks
 # asynchronously, and there may be no tray at all) before showing the window after all.
 DOCK_TIMEOUT_MS = 3000
-REPOSITORY_URL = "https://github.com/olekstomek/Scraping-information-from-GIF-website"
 ISSUES_URL = f"{REPOSITORY_URL}/issues"
 
 TrayFactory = Callable[..., Tray | None]
@@ -151,6 +150,8 @@ class CheckGifApp:
         toasts: ToastsFactory | None = Toasts.create,
         start_hidden: bool = False,
         system_dark: Callable[[], bool] | None = None,
+        updates_url: str = updates.URL,
+        updates_file: Path | None = None,
     ) -> None:
         self.root = root
         # None where the system has no supported autostart (the option is then disabled).
@@ -159,6 +160,8 @@ class CheckGifApp:
         self.state_file = state_file or settings_file.with_name(paths.STATE_FILE)
         self.url = url
         self.page_url = page_url
+        self.updates_url = updates_url
+        self.updates_file = updates_file or settings_file.with_name(paths.UPDATES_FILE)
         self.settings = load_settings(settings_file, legacy_settings_files)
         i18n.set_language(self.settings.language)
         self.countdown = Countdown(self.settings.interval_seconds)
@@ -183,6 +186,12 @@ class CheckGifApp:
         self.new_keys: set[str] = set()
         self.unread_keys: set[str] = set()
         self._told_about_tray = False
+        # Update check: the newest version already announced (announced once), when GitHub was
+        # last asked (None = not yet), the running request and whether the user asked for it.
+        self.notified_version = updates.load_notified_version(self.updates_file)
+        self._last_update_check: datetime | None = None
+        self._update_pending: Future[updates.UpdateCheck] | None = None
+        self._update_manual = False
 
         theme_options = {"system_dark": system_dark} if system_dark is not None else {}
         self.theme = Theme(root, self._on_theme_changed, **theme_options)
@@ -222,6 +231,8 @@ class CheckGifApp:
 
         self.root.after(1000, self._tick)
         self.start_check(manual=False)
+        if self.settings.check_for_updates:
+            self.start_update_check(manual=False)
 
     # --- main window --------------------------------------------------------
     def _build_main_window(self) -> None:
@@ -379,6 +390,7 @@ class CheckGifApp:
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label=tr("menu.help.guide"), command=self.show_help, accelerator="F1")
         help_menu.add_command(label=tr("menu.report"), command=self.report_problem)
+        help_menu.add_command(label=tr("menu.updates"), command=self.check_for_updates)
         help_menu.add_separator()
         help_menu.add_command(label=tr("menu.about"), command=self.about)
         menubar.add_cascade(label=tr("menu.help"), menu=help_menu)
@@ -552,6 +564,8 @@ class CheckGifApp:
         if self.countdown.tick() and self.settings.automatic_checking:
             self.start_check(manual=False)
         self._update_countdown_label()
+        if self.settings.check_for_updates and self._update_check_due():
+            self.start_update_check(manual=False)
         self.root.after(1000, self._tick)
 
     def _update_countdown_label(self) -> None:
@@ -700,6 +714,106 @@ class CheckGifApp:
             # Not fatal: the app still remembers it until it is closed.
             log.error("Cannot write %s: %s", self.state_file, exc)
 
+    # --- new versions of the program -------------------------------------------
+    def _update_check_due(self, now: datetime | None = None) -> bool:
+        last = self._last_update_check
+        if last is None:
+            return True
+        now = now or datetime.now()
+        # Wall-clock time, so a computer that slept through the night asks when it wakes up; a clock
+        # set back would otherwise postpone the next check until it caught up.
+        return now < last or (now - last).total_seconds() >= updates.CHECK_INTERVAL_SECONDS
+
+    def check_for_updates(self) -> None:
+        """Help > Check for updates: ask GitHub now and show the answer, whatever it is."""
+        self.start_update_check(manual=True)
+
+    @staticmethod
+    def _fetch_update(url: str) -> updates.UpdateCheck:
+        # Looked up at call time, so tests can replace updates.check_for_update.
+        return updates.check_for_update(url)
+
+    def start_update_check(self, *, manual: bool) -> None:
+        if manual:
+            self._update_manual = True
+        if self._update_pending is not None:
+            return  # the running request answers the user too
+        # Set at the start, so a failing check is not repeated every second but in a day.
+        self._last_update_check = datetime.now()
+        self._update_pending = run_in_daemon_thread(self._fetch_update, self.updates_url)
+        self.root.after(POLL_MS, self._poll_update_check)
+
+    def _poll_update_check(self) -> None:
+        future = self._update_pending
+        if future is None:
+            return
+        if not future.done():
+            self.root.after(POLL_MS, self._poll_update_check)
+            return
+        self._update_pending = None
+        manual, self._update_manual = self._update_manual, False
+        try:
+            check = future.result()
+        except Exception as exc:
+            if isinstance(exc, updates.UpdateError):
+                log.warning("Update check failed: %s", exc)
+            else:
+                log.exception("Unexpected error during the update check")
+            # An automatic check fails quietly (e.g. offline): it is tried again tomorrow.
+            if manual:
+                messagebox.showerror(tr("updates.title"), tr("updates.failed", error=exc), parent=self.root)
+            return
+        self._on_update_checked(check, manual)
+
+    def _on_update_checked(self, check: updates.UpdateCheck, manual: bool) -> None:
+        current = updates.format_version(check.current)
+        latest = check.latest
+        if latest is None or not check.update_available:
+            log.info("No newer version (newest released: %s)", latest.tag if latest else "none")
+            if manual:
+                text = tr("updates.up_to_date" if latest else "updates.no_releases", current=current)
+                messagebox.showinfo(tr("updates.title"), text, parent=self.root)
+            return
+        log.info("A newer version is available: %s", latest.tag)
+        already_told = self.notified_version is not None and self.notified_version >= latest.version
+        self._remember_notified(latest.version)
+        if manual:
+            self._ask_to_open_release(latest, current)
+        elif not already_told:
+            self.announce_update(latest, current)
+
+    def announce_update(self, release: updates.Release, current: str) -> None:
+        """A desktop notification with a button to the release page; a question where that fails."""
+        if self.toasts is None:
+            self._ask_to_open_release(release, current)
+            return
+
+        def open_page() -> None:
+            self.open_url(release.page_url)
+
+        toast = Toast(
+            tr("toast.update.title", latest=release.version_text),
+            tr("toast.update", current=current),
+            [(tr("toast.update.open"), open_page)],
+            on_clicked=open_page,
+        )
+        self.toasts.send(toast, on_failed=lambda _exc: self._ask_to_open_release(release, current))
+
+    def _ask_to_open_release(self, release: updates.Release, current: str) -> None:
+        text = tr("updates.available", latest=release.version_text, current=current)
+        if messagebox.askyesno(tr("updates.title"), text, parent=self.root):
+            self.open_url(release.page_url)
+
+    def _remember_notified(self, version: updates.Version) -> None:
+        if self.notified_version is not None and self.notified_version >= version:
+            return
+        self.notified_version = version
+        try:
+            updates.save_notified_version(self.updates_file, version)
+        except OSError as exc:
+            # Not fatal: the version is announced again after a restart.
+            log.error("Cannot write %s: %s", self.updates_file, exc)
+
 
 class HelpWindow:
     """How to use the program: a scrollable, read-only text in sections, in the current language."""
@@ -714,6 +828,7 @@ class HelpWindow:
         "kinds",
         "settings",
         "autostart",
+        "updates",
         "files",
         "problems",
     )
@@ -1049,6 +1164,7 @@ class SettingsWindow:
         # Read from the system, not from settings.json: the entry may have been removed by hand.
         self.autostart_was_enabled = self._autostart_enabled()
         self.start_with_system = tk.IntVar(value=int(self.autostart_was_enabled))
+        self.check_for_updates = tk.IntVar(value=int(current.check_for_updates))
         # One checkbox per kind of decision, ticked = notify. A kind switched off in settings.json
         # but no longer in DECISION_KINDS still gets a checkbox, so it can be switched back on.
         ignored = set(current.ignored_decision_kinds)
@@ -1127,6 +1243,10 @@ class SettingsWindow:
             state=tk.NORMAL if app.autostart else tk.DISABLED,
         )
         self.start_with_system_box.grid(column=1, row=1, sticky=tk.W, pady=3)
+        ttk.Label(program, text=tr("settings.updates")).grid(column=0, row=2, sticky=tk.W, padx=(0, 12), pady=3)
+        ttk.Checkbutton(program, text=tr("settings.updates.box"), variable=self.check_for_updates).grid(
+            column=1, row=2, sticky=tk.W, pady=3
+        )
 
         notifications = section(right, tr("settings.section.kinds"))
         for kind, variable in self.notify_about.items():
@@ -1156,6 +1276,7 @@ class SettingsWindow:
         self.language.set(defaults.language)
         self.theme.set(defaults.theme)
         self.start_with_system.set(0)
+        self.check_for_updates.set(int(defaults.check_for_updates))
         for variable in self.notify_about.values():
             variable.set(1)
 
@@ -1196,6 +1317,7 @@ class SettingsWindow:
             ignored_decision_kinds=ignored,
             language=self.language.get(),
             theme=self.theme.get(),
+            check_for_updates=bool(self.check_for_updates.get()),
         )
         try:
             self.app.apply_settings(settings)
@@ -1219,6 +1341,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         root,
         paths.settings_path(),
         state_file=paths.state_path(),
+        updates_file=paths.updates_path(),
         legacy_settings_files=tuple(paths.legacy_settings_paths()),
         system_autostart=autostart.system_autostart(),
         # The autostart entry starts the program in the tray (see check_gif.autostart).

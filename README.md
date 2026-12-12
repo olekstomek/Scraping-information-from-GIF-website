@@ -71,6 +71,7 @@ The program is in Polish by default; this README names the English texts, with t
 The menu "Help" ("Pomoc") has:
 - "How to use the program" ("Jak korzystać z programu", also F1): a window that describes the program - where the data comes from, checking (every 30 minutes by default), the list and downloading, notifications, the tray icon, the kinds of decision, the settings, autostart and the folder with the program's files,
 - "Report a problem…" ("Zgłoś problem…"): opens the project's [issues on GitHub](https://github.com/olekstomek/Scraping-information-from-GIF-website/issues) in the browser,
+- "Check for updates…" ("Sprawdź aktualizacje…"): asks GitHub right away whether a newer version has been released and always answers (you have the newest version / a new version is available, with a question whether to open its page / no version released yet / the check failed); see "New versions" below,
 - "About RDG Checker" ("O programie"): version, features, licence, link to the source code and the versions of Python, Tk and the system (worth adding to a bug report).
 
 In the settings you can:
@@ -81,17 +82,18 @@ In the settings you can:
 - you can set whether after the manual check (by clicking the "Check new communicates" button) the countdown to the next automatic check is to reset or whether the countdown should continue,
 - you can set whether the program should ask you before closing the program (option to avoid accidental closing of the program)
 - you can choose which kinds of decision you want to be notified about ("Notify about decisions" / "Powiadamiaj o decyzjach"): Wycofanie z obrotu, Wstrzymanie w obrocie, Zakaz wprowadzania, Ponowne dopuszczenie do obrotu, Wstrzymanie reklam (the `<PrzyczynaNazwa>` values of the XML file, the same as the "Rodzaj decyzji" list on the register page). By default all are ticked; at least one must stay ticked. A decision with several kinds (e.g. withdrawal and a ban) is reported if any of them is ticked. While any kind is unticked, a warning at the bottom of the main window says that the messages are filtered and lists the kinds that are reported. Decisions of unticked kinds are not shown or counted (also not in the "(2/3 today)" counter, which counts only the decisions of the ticked kinds), but they are still remembered as seen, so ticking a kind again later does not bring back old decisions of that kind. A kind GIF adds in the future (not in the list above) is always reported. The XML file has no information about the area (region) a decision applies to, so it cannot be filtered by area.
+- you can switch off the check for new versions of the program ("Updates" / "Aktualizacje", on by default; see "New versions" below),
 - you can set whether the program should start when you log in ("Start with the system" / "Uruchamiaj razem z systemem"). The entry starts the program with `--minimized`, i.e. in the tray (an entry made by an older version, without it, still counts as on and is updated at the next start). On Windows this adds the value `RDG Checker` to `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` (no administrator rights needed, it is visible in Task Manager > Startup apps); on Linux it creates `~/.config/autostart/rdg-checker.desktop` (GNOME, KDE, XFCE and other XDG desktops). The checkbox always shows the real state of the system: if you remove the entry by hand or disable it (Task Manager > Startup apps on Windows, the desktop's startup settings on Linux), the option is shown as off, and ticking it again turns the entry back on. It is not stored in `settings.json`. On other systems (e.g. macOS) the option is disabled. The entry starts the same copy of the program that turned it on (the `.exe`, `script.py` with the same Python - also the one of a virtual environment - or `python -m check_gif` after `pip install`). After moving the program the option is shown as off, because the entry still starts the old copy; tick it and save to point it at the new place.
 
-The program saves the settings in the file `settings.json` in your user config directory: `%APPDATA%\Check_GIF` on Windows, `~/.config/Check_GIF` on Linux (or `$XDG_CONFIG_HOME/Check_GIF`), `~/Library/Application Support/Check_GIF` on macOS (the directory keeps the program's old name, see below). `last_seen.json` is kept in the same directory. Both files are written atomically (to a temporary file first, then swapped in), so a crash or power loss while saving never leaves a half-written file. If the file does not exist, the program will automatically create a file with default settings (Automatic checking: Yes, Frequency of checking: 1800 seconds (30 minutes), After checking manually: New time, Confirm exit from application: Yes, Notify about decisions: all kinds, Language: Polski, Appearance: as in the system). You can always choose the button in the settings that will restore the default settings (the same values as above, they are applied after clicking "Save settings"). If you enter a value other than a whole number in the check frequency field (e.g. a text string), the program will warn you and take the value of 300 seconds. If you set the check time above 3600 seconds, the value 3600 will be set, the same if the time is set below 300 seconds - then the value will be set to a minimum value of 300 seconds. If it turns out that the settings file is corrupted (e.g. invalid JSON or a value of the wrong type), the program replaces it with the default settings; a missing single option just takes its default value.
+The program saves the settings in the file `settings.json` in your user config directory: `%APPDATA%\Check_GIF` on Windows, `~/.config/Check_GIF` on Linux (or `$XDG_CONFIG_HOME/Check_GIF`), `~/Library/Application Support/Check_GIF` on macOS (the directory keeps the program's old name, see below). `last_seen.json` and `updates.json` (the newest version you have been told about) are kept in the same directory. Both files are written atomically (to a temporary file first, then swapped in), so a crash or power loss while saving never leaves a half-written file. If the file does not exist, the program will automatically create a file with default settings (Automatic checking: Yes, Frequency of checking: 1800 seconds (30 minutes), After checking manually: New time, Confirm exit from application: Yes, Notify about decisions: all kinds, Language: Polski, Appearance: as in the system, Updates: on). You can always choose the button in the settings that will restore the default settings (the same values as above, they are applied after clicking "Save settings"). If you enter a value other than a whole number in the check frequency field (e.g. a text string), the program will warn you and take the value of 300 seconds. If you set the check time above 3600 seconds, the value 3600 will be set, the same if the time is set below 300 seconds - then the value will be set to a minimum value of 300 seconds. If it turns out that the settings file is corrupted (e.g. invalid JSON or a value of the wrong type), the program replaces it with the default settings; a missing single option just takes its default value.
 
-The file has a `version` field, so future versions of the program can migrate it. Settings from versions before 2.1 (a four-line text file `settings` next to the `.exe` or `script.py`, or in `~/.config/check_gif/` / `%APPDATA%\check_gif\` after `pip install`) are migrated automatically on the first start; the old file is left untouched and can be deleted. A `settings.json` of version 1 (before the choice of decision kinds) is read as "notify about all kinds" and saved as version 2 the next time you save the settings. A `settings.json` of version 2 (before the choice of language, when the program was in English only) is read with the language set to Polish, the new default; pick English in the settings to go back. A `settings.json` of version 3 (before the choice of the look) gets "as in the system". An older version of the program started with a file of a newer version uses its default settings and leaves the file alone, but if you click "Save settings" in it, the file is written in its older format and the newer options (the look, the language, the choice of decision kinds) are lost.
+The file has a `version` field, so future versions of the program can migrate it. Settings from versions before 2.1 (a four-line text file `settings` next to the `.exe` or `script.py`, or in `~/.config/check_gif/` / `%APPDATA%\check_gif\` after `pip install`) are migrated automatically on the first start; the old file is left untouched and can be deleted. A `settings.json` of version 1 (before the choice of decision kinds) is read as "notify about all kinds" and saved as version 2 the next time you save the settings. A `settings.json` of version 2 (before the choice of language, when the program was in English only) is read with the language set to Polish, the new default; pick English in the settings to go back. A `settings.json` of version 3 (before the choice of the look) gets "as in the system". A `settings.json` of version 4 (before the update check) gets the update check switched on. An older version of the program started with a file of a newer version uses its default settings and leaves the file alone, but if you click "Save settings" in it, the file is written in its older format and the newer options (the look, the language, the choice of decision kinds) are lost.
 
 Example `settings.json`:
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "automatic_checking": true,
   "interval_seconds": 1800,
   "reset_timer_after_manual_check": true,
@@ -100,13 +102,39 @@ Example `settings.json`:
     "Wstrzymanie reklam"
   ],
   "language": "pl",
-  "theme": "system"
+  "theme": "system",
+  "check_for_updates": true
 }
 ```
 
 `ignored_decision_kinds` lists the kinds that are unticked (an empty list = notify about everything). `language` is `"pl"` or `"en"`; an unknown value is read as `"pl"`. `theme` is `"system"`, `"light"` or `"dark"`; an unknown value is read as `"system"`.
 
 ![GIF](https://user-images.githubusercontent.com/26818304/63369461-4b6a5200-c380-11e9-8b4b-33b9a295f91e.png)
+
+### New versions
+
+At start and then once a day (while it runs) the program asks GitHub for the newest release of this repository
+(`https://api.github.com/repos/olekstomek/Scraping-information-from-GIF-website/releases/latest`) and compares its tag
+(e.g. `v2.5.0`) with its own version. If the release is newer, it says so once: a desktop notification with the button
+"Open release page" ("Otwórz stronę wydania") or, where notifications cannot be shown, a question whether to open that
+page. The same version is not announced again (also after a restart: the announced version is kept in `updates.json`
+next to the settings); a still newer one is. Nothing is downloaded or installed automatically: you download the new
+version from the release page.
+
+- No account or token is used and nothing about you is sent, only the header `User-Agent: RDG-Checker/<version>`.
+  GitHub allows 60 such requests an hour from one IP address, far more than the program needs.
+- Drafts, pre-releases and tags that are not a plain version (`v2.5.0-rc1`, `nightly`) are ignored. A repository
+  without releases is "nothing newer", not an error.
+- An automatic check that fails (offline, GitHub not reachable) says nothing and is tried again the next day.
+- The browser only ever opens this repository's release pages on `https://github.com`; any other link in the answer
+  is replaced with the repository's releases page.
+- The option "Updates" ("Aktualizacje") in the settings switches the automatic check off (the menu item still works).
+
+**Releasing a version** (for the maintainer): set `__version__` in `check_gif/__init__.py`, merge, then push a tag
+`v` + that version, e.g. `git tag v2.5.0 && git push origin v2.5.0`. The workflow `.github/workflows/release.yml`
+checks that the tag matches `__version__`, builds the wheel and the source archive and creates the GitHub release
+with them and notes generated from the merged pull requests. Attach a Windows `.exe` to the release by hand if you
+build one.
 
 ### Renamed from Check_GIF
 
@@ -130,7 +158,8 @@ The tests always use a temporary one.
 The tests never touch the real GIF website. `tests/fake_gif_server.py` serves the files from
 `tests/fixtures/` (`register.xml` is a trimmed copy of the real XML export with its quirks, plus broken files, an HTML
 maintenance page and HTTP errors; it supports `ETag` / `304 Not Modified`) on `127.0.0.1`, and any other network
-connection or DNS lookup fails the test (proxy variables are ignored as well).
+connection or DNS lookup fails the test (proxy variables are ignored as well). The update check is tested the same
+way against `tests/fake_github_server.py`, which imitates GitHub's "latest release" answer.
 
 Dependencies: `pyproject.toml` declares compatible ranges, `requirements*.txt` pin the exact tested versions, and
 `tests/test_dependencies.py` fails if the two drift apart. Dependabot (`.github/dependabot.yml`) proposes updates weekly.
@@ -142,12 +171,20 @@ python -m tests.fake_gif_server --port 8000
 CHECK_GIF_URL=http://127.0.0.1:8000/register.xml CHECK_GIF_CONFIG_DIR=/tmp/check_gif python script.py   # Windows: set both variables first
 ```
 
+and the update check against a pretend newer release:
+
+```bash
+python -m tests.fake_github_server --port 8001 --tag v9.0.0
+CHECK_GIF_UPDATES_URL=http://127.0.0.1:8001/releases/latest CHECK_GIF_CONFIG_DIR=/tmp/check_gif python script.py
+```
+
 Code layout:
 
 - `check_gif/register.py` - downloading and parsing the XML register, deciding which decisions are new (no GUI),
 - `check_gif/settings.py` - reading, validating, migrating and saving the settings file,
 - `check_gif/state.py` - the "already seen decisions" file (`last_seen.json`),
 - `check_gif/paths.py` - where the files live (`platformdirs`),
+- `check_gif/updates.py` - asking GitHub for the newest release and comparing versions (`updates.json`),
 - `check_gif/autostart.py` - starting with the system (Windows registry, XDG autostart),
 - `check_gif/storage.py` - atomic file writes,
 - `check_gif/logic.py` - countdown and "when to show the new decisions window" rules, text of its entries and of the notification, which download links are allowed,

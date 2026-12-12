@@ -10,18 +10,20 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import TODAY
+from tests.fake_github_server import RELEASE_PAGE, release
 from tests.test_register import ALL_KEYS, ESOTKALENO, FLUCINAR, SLOW_MAG
 
 tk = pytest.importorskip("tkinter")
 
 import check_gif  # noqa: E402
 from check_gif import app as app_module  # noqa: E402
-from check_gif import i18n  # noqa: E402
+from check_gif import i18n, updates  # noqa: E402
 from check_gif.app import CheckGifApp  # noqa: E402
 from check_gif.register import LastSeen, Seen  # noqa: E402
 from check_gif.settings import Settings, load_settings, save_settings  # noqa: E402
@@ -87,7 +89,7 @@ def root(tk_interpreter: tk.Tk) -> Iterator[tk.Toplevel]:
 
 
 @pytest.fixture
-def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[..., CheckGifApp]:
+def make_app(root, tmp_path: Path, fake_gif, fake_github, monkeypatch, dialogs) -> Callable[..., CheckGifApp]:
     # The app asks for date.today(); pin it to the date used by the fake server.
     class FixedDate(app_module.date):
         @classmethod
@@ -124,6 +126,8 @@ def make_app(root, tmp_path: Path, fake_gif, monkeypatch, dialogs) -> Callable[.
             toasts=toasts,
             start_hidden=start_hidden,
             system_dark=system_dark,
+            updates_url=fake_github.url,
+            updates_file=tmp_path / "updates.json",
         )
 
     return factory
@@ -760,7 +764,12 @@ class TestHelpMenu:
     def test_help_menu_entries(self, make_app) -> None:
         app = make_app()
 
-        assert submenu_labels(app, "Pomoc") == ["Jak korzystać z programu", "Zgłoś problem…", "O programie"]
+        assert submenu_labels(app, "Pomoc") == [
+            "Jak korzystać z programu",
+            "Zgłoś problem…",
+            "Sprawdź aktualizacje…",
+            "O programie",
+        ]
 
     def test_report_a_problem_opens_the_github_issues(self, make_app, opened_urls) -> None:
         app = make_app()
@@ -870,7 +879,12 @@ class TestHelpMenu:
         app.settings_window.language.set("en")
         app.settings_window.save()
 
-        assert submenu_labels(app, "Help") == ["How to use the program", "Report a problem…", "About RDG Checker"]
+        assert submenu_labels(app, "Help") == [
+            "How to use the program",
+            "Report a problem…",
+            "Check for updates…",
+            "About RDG Checker",
+        ]
         assert app.help_window.window.title() == "Help - how to use RDG Checker"
         assert "Where the data comes from" in app.help_window.content()
         assert "every 30 minutes" in app.help_window.content()
@@ -1359,3 +1373,181 @@ def test_old_autostart_entry_is_upgraded_at_start(make_app) -> None:
     make_app(system_autostart=entry)
 
     assert entry.upgraded
+
+
+class TestUpdateCheck:
+    """New versions of the program, against the local imitation of GitHub's API."""
+
+    @staticmethod
+    def wait_for_update_check(app: CheckGifApp, fake_github, requests: int = 1) -> None:
+        pump_until(app.root, lambda: len(fake_github.requests) >= requests and app._update_pending is None)
+
+    @staticmethod
+    def update_toasts(toasts: FakeToasts) -> list:
+        return [toast for toast in toasts.sent if "RDG Checker" in toast.title]
+
+    def test_new_version_is_announced_once_by_a_notification(
+        self, make_app, fake_github, dialogs, opened_urls, tmp_path
+    ) -> None:
+        fake_github.respond(200, release("v9.1.0"))
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+
+        (toast,) = self.update_toasts(toasts)
+        assert toast.title == "Dostępny RDG Checker 9.1.0"
+        assert toast.message == f"Masz wersję {check_gif.__version__}. Nową pobierzesz ze strony wydania."
+        button(toast, "Otwórz stronę wydania")()
+        assert opened_urls == [RELEASE_PAGE.format(tag="v9.1.0")]
+        assert dialogs.kinds() == []
+        assert updates.load_notified_version(tmp_path / "updates.json") == (9, 1, 0)
+
+        # The daily check finds the same version: not announced again.
+        app._last_update_check -= timedelta(days=1, seconds=1)
+        self.wait_for_update_check(app, fake_github, requests=2)
+        assert len(self.update_toasts(toasts)) == 1
+
+    def test_version_announced_before_is_not_announced_again_after_restart(
+        self, make_app, fake_github, tmp_path
+    ) -> None:
+        updates.save_notified_version(tmp_path / "updates.json", (9, 1, 0))
+        fake_github.respond(200, release("v9.1.0"))
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+
+        assert self.update_toasts(toasts) == []
+
+    def test_a_still_newer_version_is_announced(self, make_app, fake_github, tmp_path) -> None:
+        updates.save_notified_version(tmp_path / "updates.json", (9, 1, 0))
+        fake_github.respond(200, release("v9.2.0"))
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+
+        assert [t.title for t in self.update_toasts(toasts)] == ["Dostępny RDG Checker 9.2.0"]
+
+    @pytest.mark.parametrize("notifications", ["none", "failing"])
+    def test_without_notifications_the_user_is_asked(
+        self, make_app, fake_github, dialogs, opened_urls, notifications: str
+    ) -> None:
+        fake_github.respond(200, release("v9.1.0"))
+        toasts = None if notifications == "none" else FakeToasts(fail=True).factory
+        app = make_app(toasts=toasts, last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+
+        assert dialogs.calls == [("askyesno", "Aktualizacje")]
+        assert "Dostępna jest nowa wersja RDG Checker: 9.1.0" in dialogs.messages[0]
+        assert opened_urls == [RELEASE_PAGE.format(tag="v9.1.0")]
+
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [(404, {"message": "Not Found"}), (500, {"message": "error"}), (200, release(f"v{check_gif.__version__}"))],
+    )
+    def test_automatic_check_says_nothing_unless_there_is_a_new_version(
+        self, make_app, fake_github, dialogs, status: int, body: object
+    ) -> None:
+        fake_github.respond(status, body)
+        toasts = FakeToasts()
+        app = make_app(toasts=toasts.factory, last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+        wait_for_check(app)
+
+        assert dialogs.kinds() == []
+        assert toasts.sent == []
+
+    def test_switched_off_github_is_not_asked(self, make_app, fake_github, dialogs) -> None:
+        fake_github.respond(200, release("v9.1.0"))
+        app = make_app(settings=Settings(check_for_updates=False))
+        wait_for_check(app)
+        pump_until(app.root, lambda: app.countdown.remaining < app.settings.interval_seconds - 1)
+
+        assert fake_github.requests == []
+        assert app._update_pending is None
+
+    def test_menu_check_works_even_when_switched_off(self, make_app, fake_github, dialogs, opened_urls) -> None:
+        fake_github.respond(200, release("v9.1.0"))
+        app = make_app(settings=Settings(check_for_updates=False), last_seen=Seen(frozenset(ALL_KEYS)))
+
+        invoke_menu(app, "Pomoc", "Sprawdź aktualizacje…")
+        self.wait_for_update_check(app, fake_github)
+
+        assert dialogs.calls == [("askyesno", "Aktualizacje")]
+        assert opened_urls == [RELEASE_PAGE.format(tag="v9.1.0")]
+
+    def test_menu_check_asks_even_about_a_version_announced_before(
+        self, make_app, fake_github, dialogs, tmp_path
+    ) -> None:
+        updates.save_notified_version(tmp_path / "updates.json", (9, 1, 0))
+        fake_github.respond(200, release("v9.1.0"))
+        dialogs.answer_yes = False
+        app = make_app(last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+        assert dialogs.kinds() == []
+
+        invoke_menu(app, "Pomoc", "Sprawdź aktualizacje…")
+        self.wait_for_update_check(app, fake_github, requests=2)
+
+        assert dialogs.kinds() == ["askyesno"]
+
+    @pytest.mark.parametrize(
+        ("status", "body", "kind", "text"),
+        [
+            (200, release(f"v{check_gif.__version__}"), "showinfo", "Masz najnowszą wersję RDG Checker"),
+            (200, release("v1.0.1"), "showinfo", "Masz najnowszą wersję RDG Checker"),
+            (404, {"message": "Not Found"}, "showinfo", "nie wydano jeszcze żadnej wersji"),
+            (500, {"message": "error"}, "showerror", "Nie można sprawdzić aktualizacji"),
+        ],
+    )
+    def test_menu_check_always_answers(
+        self, make_app, fake_github, dialogs, status: int, body: object, kind: str, text: str
+    ) -> None:
+        fake_github.respond(status, body)
+        app = make_app(settings=Settings(check_for_updates=False), last_seen=Seen(frozenset(ALL_KEYS)))
+        wait_for_check(app)
+
+        invoke_menu(app, "Pomoc", "Sprawdź aktualizacje…")
+        self.wait_for_update_check(app, fake_github)
+
+        assert dialogs.calls == [(kind, "Aktualizacje")]
+        assert text in dialogs.messages[0]
+
+    def test_menu_check_during_the_automatic_one_waits_for_its_answer(self, make_app, fake_github, dialogs) -> None:
+        fake_github.respond(404, {"message": "Not Found"})
+        fake_github.delay = 0.5
+        app = make_app(last_seen=Seen(frozenset(ALL_KEYS)))
+        assert app._update_pending is not None
+
+        invoke_menu(app, "Pomoc", "Sprawdź aktualizacje…")
+        self.wait_for_update_check(app, fake_github)
+
+        assert len(fake_github.requests) == 1
+        assert dialogs.kinds() == ["showinfo"]
+
+    def test_daily_check(self, make_app, fake_github) -> None:
+        app = make_app(last_seen=Seen(frozenset(ALL_KEYS)))
+        self.wait_for_update_check(app, fake_github)
+        now = datetime.now()
+
+        assert not app._update_check_due(now + timedelta(hours=23))
+        assert app._update_check_due(now + timedelta(hours=24))
+        # The clock was set back: ask rather than wait until it catches up.
+        assert app._update_check_due(now - timedelta(minutes=1))
+
+    def test_settings_window_switches_it_off(self, make_app, fake_github, dialogs, tmp_path) -> None:
+        app = make_app()
+        app.open_settings()
+        assert app.settings_window.check_for_updates.get() == 1
+
+        app.settings_window.check_for_updates.set(0)
+        app.settings_window.save()
+
+        assert app.settings.check_for_updates is False
+        assert load_settings(tmp_path / "settings.json").check_for_updates is False
+
+    def test_help_describes_it(self, make_app) -> None:
+        app = make_app()
+        app.show_help()
+
+        assert "Nowe wersje" in app.help_window.content()
+        assert "updates.json" in app.help_window.content()

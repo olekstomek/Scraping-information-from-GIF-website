@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from tests.fake_gif_server import FakeGifServer
+from tests.fake_github_server import FakeGitHubServer
 
 TODAY = date(2026, 12, 10)
 
@@ -16,6 +17,22 @@ def fake_gif() -> Iterator[FakeGifServer]:
     yield server
     server.shutdown()
     server.server_close()
+
+
+@pytest.fixture(scope="session")
+def fake_github_server() -> Iterator[FakeGitHubServer]:
+    server = FakeGitHubServer(port=0)
+    server.start_in_background()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def fake_github(fake_github_server: FakeGitHubServer) -> FakeGitHubServer:
+    """Local imitation of GitHub's latest-release API; starts as a repository without releases."""
+    fake_github_server.reset()
+    return fake_github_server
 
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
